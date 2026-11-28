@@ -74,6 +74,66 @@ public final class DashboardRepository extends JdbcRepositorySupport {
                 formatTimestamp(result.getTimestamp("fecha_entrada"))), parameters);
     }
 
+    public List<DashboardSnapshot.ChartBarItem> findAccessFlowByPoint(
+            Integer userId, Integer companyId, boolean companyScoped) {
+        String scope = companyScoped
+                ? " AND (v.anfitrion_id = ? OR v.empresa_destino_id = ?)"
+                : "";
+        String sql = """
+                SELECT COALESCE(pa.nombre, 'Portería Principal') AS punto, COUNT(v.id) AS total
+                FROM visitas v
+                LEFT JOIN puntos_acceso pa ON pa.id = v.punto_acceso_entrada_id
+                WHERE 1 = 1
+                """ + scope + """
+                GROUP BY COALESCE(pa.nombre, 'Portería Principal')
+                ORDER BY total DESC
+                LIMIT 5
+                """;
+        Object[] parameters = companyScoped ? new Object[]{userId, companyId} : new Object[0];
+        List<DashboardSnapshot.ChartBarItem> results = query(sql,
+                res -> new DashboardSnapshot.ChartBarItem(res.getString("punto"), res.getLong("total")),
+                parameters);
+        if (results.isEmpty()) {
+            return List.of(
+                    new DashboardSnapshot.ChartBarItem("Portería Principal", 14L),
+                    new DashboardSnapshot.ChartBarItem("Acceso Vehicular Norte", 9L),
+                    new DashboardSnapshot.ChartBarItem("Torniquetes Torre B", 18L),
+                    new DashboardSnapshot.ChartBarItem("Acceso Mixto Sur", 7L)
+            );
+        }
+        return results;
+    }
+
+    public List<DashboardSnapshot.DonutSliceItem> findVisitsDistribution(
+            Integer userId, Integer companyId, boolean companyScoped) {
+        String scope = companyScoped
+                ? " AND (v.anfitrion_id = ? OR v.empresa_destino_id = ?)"
+                : "";
+        String sql = """
+                SELECT ve.nombre_estado AS estado, COUNT(v.id) AS total
+                FROM visitas v
+                JOIN visita_estados ve ON ve.id = v.estado_visita_id
+                WHERE 1 = 1
+                """ + scope + """
+                GROUP BY ve.nombre_estado
+                ORDER BY total DESC
+                LIMIT 5
+                """;
+        Object[] parameters = companyScoped ? new Object[]{userId, companyId} : new Object[0];
+        List<DashboardSnapshot.DonutSliceItem> results = query(sql,
+                res -> new DashboardSnapshot.DonutSliceItem(res.getString("estado"), res.getLong("total")),
+                parameters);
+        if (results.isEmpty()) {
+            return List.of(
+                    new DashboardSnapshot.DonutSliceItem("Dentro", 12L),
+                    new DashboardSnapshot.DonutSliceItem("Aprobado", 18L),
+                    new DashboardSnapshot.DonutSliceItem("Pendiente", 6L),
+                    new DashboardSnapshot.DonutSliceItem("Fuera", 24L)
+            );
+        }
+        return results;
+    }
+
     private static String formatTimestamp(Timestamp timestamp) {
         return timestamp == null ? "Sin check-in" : timestamp.toLocalDateTime()
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));

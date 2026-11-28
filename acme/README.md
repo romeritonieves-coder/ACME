@@ -1,24 +1,17 @@
-# SICA Desktop
+# Módulo `acme` — ACME SICA Desktop
 
-Aplicación de escritorio Java 17 construida con Swing y FlatLaf. Se conecta
-mediante JDBC/HikariCP a la base MySQL existente `sica_db` en
-`localhost:3307`; no crea ni modifica el esquema.
+Este directorio contiene el proyecto Maven de la aplicación de escritorio **ACME SICA** (*Sistema Integrado de Control de Acceso*), construida con **Java 17**, **Java Swing + FlatLaf**, **JDBC / HikariCP** y **MySQL 8.4**.
 
-Configure la contraseña fuera del repositorio y ejecute la aplicación desde
-la raíz del workspace:
+Para consultar la arquitectura completa, los patrones de diseño, la configuración de base de datos y las credenciales de prueba, revise el documento principal en la raíz del repositorio:
 
-```bash
-export SICA_DB_PASSWORD='your-database-password'
-mvn -f acme/pom.xml -Dsica.db.password="$SICA_DB_PASSWORD" exec:java
-```
+- **[Documentación Principal (`../README.md`)](../README.md)**
 
-La URL y el usuario predeterminados son los de SICA Docker. Se pueden cambiar
-con `SICA_DB_URL` y `SICA_DB_USERNAME`, o con las propiedades
-`sica.db.url` y `sica.db.username`. Para verificar compilación y pruebas:
+## Comandos Rápidos (desde este directorio `acme/`)
 
 ```bash
-mvn -f acme/pom.xml clean test
-```
+# Ejecutar pruebas unitarias
+mvn test
 
-No ejecute `database/schema.sql` sobre una instalación existente: comienza
-con `DROP DATABASE IF EXISTS sica_db`.
+# Compilar y ejecutar la interfaz gráfica SICA
+mvn clean compile exec:java -Dexec.mainClass="com.acme.sica.SicaApplication"
+```

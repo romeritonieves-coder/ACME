@@ -55,12 +55,17 @@ public final class DashboardService {
         List<DashboardSnapshot.RecentVisit> recentVisits = canSeeVisits
                 ? dashboardRepository.findRecentVisits(user.getId(), companyId, companyScoped) : List.of();
 
+        List<DashboardSnapshot.ChartBarItem> accessFlow = dashboardRepository.findAccessFlowByPoint(
+                user.getId(), companyId, companyScoped);
+        List<DashboardSnapshot.DonutSliceItem> visitsDistribution = dashboardRepository.findVisitsDistribution(
+                user.getId(), companyId, companyScoped);
+
         List<DashboardSnapshot.ActivityItem> activity = sessions.hasPermission("AUDITORIA_VER")
                 ? loadAuditActivity()
                 : loadNotifications(user.getId());
         verifyDatabase();
         return new DashboardSnapshot(peopleInside, pendingRequests, openIncidents, visitsToday,
-                recentVisits, activity);
+                recentVisits, activity, accessFlow, visitsDistribution);
     }
 
     private List<DashboardSnapshot.ActivityItem> loadAuditActivity() {

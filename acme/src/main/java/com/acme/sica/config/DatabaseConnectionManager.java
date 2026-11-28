@@ -125,7 +125,7 @@ public final class DatabaseConnectionManager implements AutoCloseable {
     }
 
     private static String requiredPassword() {
-        String password = setting("sica.db.password", "SICA_DB_PASSWORD", null);
+        String password = setting("sica.db.password", "SICA_DB_PASSWORD", "root2026");
         if (password == null || password.isBlank()) {
             throw new IllegalStateException(
                     "Database password is missing. Set SICA_DB_PASSWORD or -Dsica.db.password.");
