@@ -33,6 +33,24 @@ public class PersonaService {
         return personaRepository.findByDocumentoIdentidad(documento).map(this::mapToDto);
     }
 
+    public Optional<PersonaDto> buscarPorTarjetaRfidODocumento(String codigoTarjeta) {
+        ensureCanSearchPeople();
+        if (codigoTarjeta == null || codigoTarjeta.isBlank()) {
+            return Optional.empty();
+        }
+        String clean = codigoTarjeta.trim();
+        Optional<Persona> byRfid = personaRepository.findByCodigoTarjetaRfid(clean);
+        if (byRfid.isPresent()) {
+            return byRfid.map(this::mapToDto);
+        }
+        return personaRepository.findByDocumentoIdentidad(clean).map(this::mapToDto);
+    }
+
+    public List<PersonaDto> listarConTarjetaRfid() {
+        ensureCanSearchPeople();
+        return personaRepository.findWithTarjetaRfid().stream().map(this::mapToDto).toList();
+    }
+
     public List<PersonaDto> buscarPersonas(String query) {
         ensureCanSearchPeople();
         List<Persona> people = query == null || query.isBlank()
@@ -101,7 +119,9 @@ public class PersonaService {
 
     public PersonaDto mapToDto(Persona person) {
         return PersonaDto.builder().id(person.getId()).nombre(person.getNombre())
-                .documentoIdentidad(person.getDocumentoIdentidad()).tipoPersona(person.getTipoPersona())
+                .documentoIdentidad(person.getDocumentoIdentidad())
+                .codigoTarjetaRfid(person.getCodigoTarjetaRfid())
+                .tipoPersona(person.getTipoPersona())
                 .empresaId(person.getEmpresa() == null ? null : person.getEmpresa().getId())
                 .empresaNombre(person.getEmpresa() == null ? "Sin empresa asignada" : person.getEmpresa().getNombre())
                 .estadoAccesoId(person.getEstadoAcceso() == null ? null : person.getEstadoAcceso().getId())

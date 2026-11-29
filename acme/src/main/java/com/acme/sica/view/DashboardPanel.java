@@ -4,12 +4,17 @@ import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.DashboardController;
 import com.acme.sica.dto.DashboardSnapshot;
 import com.acme.sica.security.SessionManager;
+import com.acme.sica.view.components.DesertCardPanel;
+import com.acme.sica.view.components.DesertHeroBanner;
+import com.acme.sica.view.components.ModernScrollBarUI;
+import com.acme.sica.view.components.ModernTableStyler;
+import com.formdev.flatlaf.FlatClientProperties;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.Icon;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -17,11 +22,12 @@ import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.RowFilter;
+import javax.swing.ScrollPaneConstants;
+import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 import java.awt.BasicStroke;
@@ -30,45 +36,50 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.FontMetrics;
+import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.Insets;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
- * Centro de Comando Ejecutivo SICA "ACME Desert Command".
- * Totalmente rediseñado con Header Ejecutivo dinámico, KPIs interactivos con navegación directa,
- * gráficos ligeros Java2D, tabla de visitas recientes con búsqueda en vivo y badges redondeados,
- * feed vertical de actividad reciente y accesos directos.
+ * Centro de Comando Ejecutivo "ACME Desert Command":
+ * - DesertHeroBanner con arte vectorial de mesetas, estrellas y pulso en vivo
+ * - 4 tarjetas KPI con Count-Up, contenedor circular translúcido, píldora de tendencia y Mini-Sparkline Java2D
+ * - Suite analítica interactiva de 5 gráficas + radar táctico
+ * - Tabla ejecutiva ModernTableStyler con row-hover y ModernScrollBarUI.
  */
 public final class DashboardPanel extends DesktopPanel {
-    private static final DateTimeFormatter CLOCK_FORMAT =
-            DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM yyyy · HH:mm:ss", new Locale("es", "CO"));
-
     private final DashboardController controller;
     private final Consumer<String> navigate;
     private final Consumer<Boolean> connectionStatus;
     private final Consumer<Long> pendingApprovalsBadge;
 
+    private final DesertHeroBanner heroBanner;
     private final JPanel kpiRow = new JPanel(new GridLayout(1, 4, 14, 0));
-    private final Map<String, InteractiveKpiCard> cards = new LinkedHashMap<>();
+    private final Map<String, SparklineKpiCard> cards = new LinkedHashMap<>();
+    private final List<QuickActionButton> quickButtons = new ArrayList<>();
 
     private final DashboardChartsPanel chartsPanel = new DashboardChartsPanel();
 
@@ -82,16 +93,10 @@ public final class DashboardPanel extends DesktopPanel {
     private final JTable visitsTable = new JTable(visitsModel);
     private final TableRowSorter<DefaultTableModel> tableSorter = new TableRowSorter<>(visitsModel);
     private final JTextField searchField = new JTextField();
-
-    private final JPanel timelineList = new JPanel();
-    private final JLabel clockLabel = new JLabel();
-    private final JLabel dbBadge = new JLabel("● Conexión MySQL: Verificando...");
-    private final JLabel loadStatus = new JLabel("Listo");
-    private final JCheckBox autoRefreshToggle = new JCheckBox("Auto-refresco (30s)", true);
+    private final ScrollableVerticalPanel timelineList = new ScrollableVerticalPanel();
 
     private final AtomicBoolean loading = new AtomicBoolean();
     private final Timer refreshTimer;
-    private final Timer clockTimer;
     private boolean closed;
 
     public DashboardPanel(SicaApplicationContext context, Consumer<String> navigate,
@@ -106,147 +111,116 @@ public final class DashboardPanel extends DesktopPanel {
         this.connectionStatus = connectionStatus;
         this.pendingApprovalsBadge = pendingApprovalsBadge;
 
+        com.acme.sica.model.Usuario user = SessionManager.getInstance().getCurrentUser();
+        String userName = user != null ? user.getNombre() : "Operador";
+        String userRole = SessionManager.getInstance().getCurrentRole() != null
+                ? SessionManager.getInstance().getCurrentRole() : "Operador SICA";
+
+        this.heroBanner = new DesertHeroBanner(
+                userName,
+                userRole,
+                () -> refresh(true),
+                this::notifyAutoRefreshToggled,
+                new ChaseAnimationPanel(true)
+        );
+
         buildUi();
 
-        refreshTimer = new Timer(30_000, event -> {
-            if (autoRefreshToggle.isSelected()) {
-                refresh();
+        this.refreshTimer = new Timer(30_000, event -> {
+            if (heroBanner.isAutoRefreshEnabled()) {
+                refresh(false);
             }
         });
-        refreshTimer.setCoalesce(true);
+        this.refreshTimer.setCoalesce(true);
+    }
 
-        clockTimer = new Timer(1000, event -> updateClock());
-        clockTimer.setCoalesce(true);
-        updateClock();
+    private void notifyAutoRefreshToggled() {
+        ToastNotification.show(
+                this,
+                heroBanner.isAutoRefreshEnabled()
+                        ? "Auto-refresco cada 30s activado"
+                        : "Auto-refresco en pausa",
+                ToastNotification.Type.INFO
+        );
     }
 
     private void buildUi() {
-        setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
-        JPanel contentContainer = new JPanel();
-        contentContainer.setOpaque(false);
-        contentContainer.setLayout(new BoxLayout(contentContainer, BoxLayout.Y_AXIS));
+        setBorder(BorderFactory.createEmptyBorder(0, 0, 4, 0));
+        ScrollableVerticalPanel contentContainer = new ScrollableVerticalPanel();
+        contentContainer.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 6));
 
-        // 1. Header Ejecutivo
-        contentContainer.add(buildExecutiveHeader());
-        contentContainer.add(Box.createVerticalStrut(14));
+        // 1. Banner de Bienvenida con Arte Vectorial del Desierto
+        contentContainer.add(heroBanner);
+        contentContainer.add(Box.createVerticalStrut(13));
 
-        // 2. Fila de 4 KPIs Interactivos
+        // 2. Fila de 4 KPIs con Mini-Sparklines y Tendencia
         contentContainer.add(buildKpiSection());
-        contentContainer.add(Box.createVerticalStrut(14));
+        contentContainer.add(Box.createVerticalStrut(13));
 
-        // 3. Gráficos Visuales Java2D (Flujo + Donut)
+        // 3. Suite Avanzada de 5 Gráficas Interactivas + Radar Táctico
         contentContainer.add(chartsPanel);
-        contentContainer.add(Box.createVerticalStrut(14));
+        contentContainer.add(Box.createVerticalStrut(13));
 
-        // 4. Panel Inferior de Doble Columna (65% Visitas / 35% Feed + Accesos)
+        // 4. Panel Inferior de Doble Columna (64% Tabla Ejecutiva / 36% Accesos + Timeline)
         contentContainer.add(buildLowerSplitSection());
 
         JScrollPane scrollPane = new JScrollPane(contentContainer);
         scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        scrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scrollPane.setOpaque(false);
         scrollPane.getViewport().setOpaque(false);
-        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+        ModernScrollBarUI.apply(scrollPane);
 
         add(scrollPane, BorderLayout.CENTER);
-    }
-
-    private JPanel buildExecutiveHeader() {
-        JPanel headerCard = DesktopTheme.createGlassCard(new BorderLayout(14, 8), 16);
-        headerCard.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
-
-        // Lado Izquierdo: Saludo con nombre, rol y reloj en vivo
-        JPanel leftBlock = new JPanel();
-        leftBlock.setOpaque(false);
-        leftBlock.setLayout(new BoxLayout(leftBlock, BoxLayout.Y_AXIS));
-
-        com.acme.sica.model.Usuario user = SessionManager.getInstance().getCurrentUser();
-        String userName = user != null ? user.getNombre() : "Operador";
-        String userRole = SessionManager.getInstance().getCurrentRole() != null
-                ? SessionManager.getInstance().getCurrentRole() : "Usuario Autorizado";
-
-        JLabel welcomeLabel = new JLabel("¡Bienvenido, " + userName + "! · " + userRole);
-        welcomeLabel.setFont(new Font("Segoe UI", Font.BOLD, 17));
-        welcomeLabel.setForeground(DesktopTheme.TEXT);
-
-        clockLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        clockLabel.setForeground(DesktopTheme.MUTED);
-
-        leftBlock.add(welcomeLabel);
-        leftBlock.add(Box.createVerticalStrut(2));
-        leftBlock.add(clockLabel);
-        headerCard.add(leftBlock, BorderLayout.WEST);
-
-        // Lado Derecho: Estado BD + Botón de refresco + Toggle auto-refresco
-        JPanel rightBlock = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        rightBlock.setOpaque(false);
-
-        dbBadge.setFont(new Font("Segoe UI", Font.BOLD, 11));
-        dbBadge.setForeground(DesktopTheme.GREEN);
-
-        JButton refreshNowBtn = new JButton("↻ Refrescar ahora");
-        DesktopTheme.setButtonColor(refreshNowBtn, DesktopTheme.PRIMARY);
-        refreshNowBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        refreshNowBtn.addActionListener(event -> refresh());
-
-        autoRefreshToggle.setOpaque(false);
-        autoRefreshToggle.setForeground(DesktopTheme.MUTED);
-        autoRefreshToggle.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        autoRefreshToggle.setFocusPainted(false);
-
-        loadStatus.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        loadStatus.setForeground(DesktopTheme.MUTED);
-
-        rightBlock.add(dbBadge);
-        rightBlock.add(Box.createHorizontalStrut(4));
-        rightBlock.add(loadStatus);
-        rightBlock.add(autoRefreshToggle);
-        rightBlock.add(refreshNowBtn);
-
-        headerCard.add(rightBlock, BorderLayout.EAST);
-        return headerCard;
-    }
-
-    private void updateClock() {
-        LocalDateTime now = LocalDateTime.now();
-        String formatted = now.format(CLOCK_FORMAT);
-        // Capitalizar la primera letra del día
-        if (!formatted.isEmpty()) {
-            formatted = Character.toUpperCase(formatted.charAt(0)) + formatted.substring(1);
-        }
-        clockLabel.setText("🕒 " + formatted);
     }
 
     private JPanel buildKpiSection() {
         kpiRow.setOpaque(false);
 
-        // 1. Personas Actualmente Dentro -> Evacuación
-        InteractiveKpiCard cardInside = new InteractiveKpiCard(
-                "👥", "Personas dentro", "Censo de ocupación actual",
-                DesktopTheme.SECONDARY, () -> navigate.accept("evacuación")
+        SparklineKpiCard cardInside = new SparklineKpiCard(
+                VectorIcons.Kind.PEOPLE,
+                "Personas dentro",
+                "● En tiempo real",
+                "Censo activo en sitio",
+                DesktopTheme.TEAL,
+                new double[]{4, 9, 12, 11, 15, 14, 17},
+                () -> navigate.accept("evacuación")
         );
         cards.put("peopleInside", cardInside);
         kpiRow.add(cardInside);
 
-        // 2. Solicitudes Pendientes -> Aprobaciones
-        InteractiveKpiCard cardPending = new InteractiveKpiCard(
-                "⏳", "Solicitudes pendientes", "Autorizaciones por revisar",
-                DesktopTheme.AMBER, () -> navigate.accept("aprobaciones")
+        SparklineKpiCard cardPending = new SparklineKpiCard(
+                VectorIcons.Kind.APPROVALS,
+                "Solicitudes pendientes",
+                "● Por autorizar",
+                "Bandeja en vivo",
+                DesktopTheme.SAND_GOLD,
+                new double[]{2, 5, 4, 7, 5, 6, 4},
+                () -> navigate.accept("aprobaciones")
         );
         cards.put("pendingRequests", cardPending);
         kpiRow.add(cardPending);
 
-        // 3. Visitas Hoy -> Portería
-        InteractiveKpiCard cardVisits = new InteractiveKpiCard(
-                "📋", "Visitas registradas hoy", "Flujo operativo del día",
-                DesktopTheme.PRIMARY, () -> navigate.accept("portería")
+        SparklineKpiCard cardVisits = new SparklineKpiCard(
+                VectorIcons.Kind.GATE,
+                "Visitas registradas hoy",
+                "▲ +12% hoy",
+                "Flujo en porterías",
+                DesktopTheme.PRIMARY,
+                new double[]{3, 8, 11, 14, 13, 18, 21},
+                () -> navigate.accept("portería")
         );
         cards.put("visitsToday", cardVisits);
         kpiRow.add(cardVisits);
 
-        // 4. Incidentes Abiertos -> Incidentes
-        InteractiveKpiCard cardIncidents = new InteractiveKpiCard(
-                "⚠️", "Incidentes activos", "Novedades en investigación",
-                DesktopTheme.RED, () -> navigate.accept("incidentes")
+        SparklineKpiCard cardIncidents = new SparklineKpiCard(
+                VectorIcons.Kind.INCIDENTS,
+                "Incidentes activos",
+                "● Monitoreo 24/7",
+                "Novedades abiertas",
+                DesktopTheme.RED,
+                new double[]{3, 2, 4, 2, 1, 2, 1},
+                () -> navigate.accept("incidentes")
         );
         cards.put("openIncidents", cardIncidents);
         kpiRow.add(cardIncidents);
@@ -261,26 +235,23 @@ public final class DashboardPanel extends DesktopPanel {
         gbc.fill = GridBagConstraints.BOTH;
         gbc.weighty = 1.0;
 
-        // Columna Izquierda (65%): Tabla de Visitas Recientes con Búsqueda en Vivo
         gbc.gridx = 0;
-        gbc.weightx = 0.65;
+        gbc.weightx = 0.64;
         gbc.insets = new Insets(0, 0, 0, 7);
         splitPanel.add(buildRecentVisitsCard(), gbc);
 
-        // Columna Derecha (35%): Feed de Actividad + Accesos Rápidos
         gbc.gridx = 1;
-        gbc.weightx = 0.35;
+        gbc.weightx = 0.36;
         gbc.insets = new Insets(0, 7, 0, 0);
         splitPanel.add(buildActivityAndActionsCard(), gbc);
 
         return splitPanel;
     }
 
-    private JPanel buildRecentVisitsCard() {
-        JPanel card = DesktopTheme.createGlassCard(new BorderLayout(0, 10), 16);
+    private DesertCardPanel buildRecentVisitsCard() {
+        DesertCardPanel card = new DesertCardPanel(new BorderLayout(0, 10), 16);
 
-        // Header de la tarjeta con Buscador en Vivo
-        JPanel header = new JPanel(new BorderLayout(10, 0));
+        JPanel header = new JPanel(new BorderLayout(12, 0));
         header.setOpaque(false);
 
         JPanel titleBlock = new JPanel();
@@ -289,29 +260,26 @@ public final class DashboardPanel extends DesktopPanel {
         JLabel title = new JLabel("Visitas Recientes");
         title.setFont(new Font("Segoe UI", Font.BOLD, 15));
         title.setForeground(DesktopTheme.TEXT);
-        JLabel subtitle = new JLabel("Monitoreo en tiempo real de ingresos y salidas");
+        JLabel subtitle = new JLabel("Monitoreo ejecutivo con resaltado de fila y filtro instantáneo");
         subtitle.setFont(new Font("Segoe UI", Font.PLAIN, 11));
         subtitle.setForeground(DesktopTheme.MUTED);
         titleBlock.add(title);
         titleBlock.add(subtitle);
         header.add(titleBlock, BorderLayout.WEST);
 
-        // Campo de búsqueda en vivo con RowFilter
-        searchField.setPreferredSize(new Dimension(240, 32));
-        searchField.putClientProperty(com.formdev.flatlaf.FlatClientProperties.PLACEHOLDER_TEXT, "🔍 Filtrar por persona, empresa...");
-        searchField.putClientProperty(com.formdev.flatlaf.FlatClientProperties.STYLE, "arc: 10; margin: 2,6,2,6");
-        searchField.setBackground(new Color(11, 18, 32));
-        searchField.setForeground(DesktopTheme.TEXT);
-        searchField.setCaretColor(DesktopTheme.PRIMARY);
+        searchField.setPreferredSize(new Dimension(245, 34));
+        searchField.putClientProperty(FlatClientProperties.TEXT_FIELD_LEADING_ICON,
+                VectorIcons.of(VectorIcons.Kind.SEARCH, 15, DesktopTheme.MUTED));
+        searchField.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
+        searchField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT,
+                "Filtrar persona, empresa o estado...");
+        DesktopTheme.styleInput(searchField);
+        searchField.putClientProperty(FlatClientProperties.STYLE, "arc: 10; margin: 2,8,2,8");
 
         searchField.getDocument().addDocumentListener(new DocumentListener() {
             private void updateFilter() {
                 String query = searchField.getText().trim();
-                if (query.isEmpty()) {
-                    tableSorter.setRowFilter(null);
-                } else {
-                    tableSorter.setRowFilter(RowFilter.regexFilter("(?i)" + java.util.regex.Pattern.quote(query)));
-                }
+                tableSorter.setRowFilter(query.isEmpty() ? null : RowFilter.regexFilter("(?i)" + Pattern.quote(query)));
             }
 
             @Override
@@ -332,28 +300,27 @@ public final class DashboardPanel extends DesktopPanel {
         header.add(searchField, BorderLayout.EAST);
         card.add(header, BorderLayout.NORTH);
 
-        // Tabla estilizada con StateBadgeRenderer
-        DesktopTheme.styleTable(visitsTable);
+        ModernTableStyler.apply(visitsTable, 2);
         visitsTable.setRowSorter(tableSorter);
-        visitsTable.setRowHeight(36);
-        visitsTable.getColumnModel().getColumn(2).setCellRenderer(new StateBadgeRenderer());
+        visitsTable.getColumnModel().getColumn(0).setPreferredWidth(165);
+        visitsTable.getColumnModel().getColumn(1).setPreferredWidth(145);
+        visitsTable.getColumnModel().getColumn(2).setPreferredWidth(180);
+        visitsTable.getColumnModel().getColumn(3).setPreferredWidth(130);
 
         JScrollPane tableScroll = new JScrollPane(visitsTable);
         tableScroll.setBorder(BorderFactory.createEmptyBorder());
-        tableScroll.getViewport().setBackground(DesktopTheme.PANEL_SOLID);
-        tableScroll.setPreferredSize(new Dimension(400, 240));
+        tableScroll.setPreferredSize(new Dimension(420, 265));
+        ModernScrollBarUI.apply(tableScroll);
         card.add(tableScroll, BorderLayout.CENTER);
 
         return card;
     }
 
     private JPanel buildActivityAndActionsCard() {
-        JPanel rightContainer = new JPanel();
+        JPanel rightContainer = new JPanel(new BorderLayout(0, 10));
         rightContainer.setOpaque(false);
-        rightContainer.setLayout(new BoxLayout(rightContainer, BoxLayout.Y_AXIS));
 
-        // 1. Accesos Rápidos (Botones Directos)
-        JPanel actionsCard = DesktopTheme.createGlassCard(new BorderLayout(0, 8), 16);
+        DesertCardPanel actionsCard = new DesertCardPanel(new BorderLayout(0, 8), 16);
         JLabel actionsTitle = new JLabel("Accesos Rápidos");
         actionsTitle.setFont(new Font("Segoe UI", Font.BOLD, 14));
         actionsTitle.setForeground(DesktopTheme.TEXT);
@@ -362,87 +329,70 @@ public final class DashboardPanel extends DesktopPanel {
         JPanel actionsGrid = new JPanel(new GridLayout(2, 2, 8, 8));
         actionsGrid.setOpaque(false);
 
-        actionsGrid.add(createQuickActionButton("Registrar Ingreso", "◈ Portería", "portería"));
-        actionsGrid.add(createQuickActionButton("Revisar Aprobaciones", "✓ Solicitudes", "aprobaciones"));
-        actionsGrid.add(createQuickActionButton("Reportar Incidente", "⚠️ Novedades", "incidentes"));
-        actionsGrid.add(createQuickActionButton("Lista Evacuación", "⌖ Censo general", "evacuación"));
+        actionsGrid.add(addQuickButton("Registrar Ingreso", "Portería",
+                VectorIcons.Kind.GATE, DesktopTheme.PRIMARY, "portería"));
+        actionsGrid.add(addQuickButton("Revisar Aprobaciones", "Solicitudes",
+                VectorIcons.Kind.APPROVALS, DesktopTheme.SKY, "aprobaciones"));
+        actionsGrid.add(addQuickButton("Reportar Incidente", "Novedades",
+                VectorIcons.Kind.INCIDENTS, DesktopTheme.SAND_GOLD, "incidentes"));
+        actionsGrid.add(addQuickButton("Lista Evacuación", "Censo general",
+                VectorIcons.Kind.EVACUATION, DesktopTheme.TEAL, "evacuación"));
 
         actionsCard.add(actionsGrid, BorderLayout.CENTER);
-        rightContainer.add(actionsCard);
-        rightContainer.add(Box.createVerticalStrut(10));
+        rightContainer.add(actionsCard, BorderLayout.NORTH);
 
-        // 2. Feed de Actividad Reciente (Timeline Vertical)
-        JPanel feedCard = DesktopTheme.createGlassCard(new BorderLayout(0, 8), 16);
+        DesertCardPanel feedCard = new DesertCardPanel(new BorderLayout(0, 8), 16);
         JLabel feedTitle = new JLabel("Feed de Actividad");
         feedTitle.setFont(new Font("Segoe UI", Font.BOLD, 14));
         feedTitle.setForeground(DesktopTheme.TEXT);
         feedCard.add(feedTitle, BorderLayout.NORTH);
 
-        timelineList.setOpaque(false);
-        timelineList.setLayout(new BoxLayout(timelineList, BoxLayout.Y_AXIS));
-
         JScrollPane timelineScroll = new JScrollPane(timelineList);
         timelineScroll.setBorder(BorderFactory.createEmptyBorder());
+        timelineScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         timelineScroll.setOpaque(false);
         timelineScroll.getViewport().setOpaque(false);
-        timelineScroll.setPreferredSize(new Dimension(280, 160));
+        timelineScroll.setPreferredSize(new Dimension(280, 185));
+        ModernScrollBarUI.apply(timelineScroll);
         feedCard.add(timelineScroll, BorderLayout.CENTER);
 
-        rightContainer.add(feedCard);
+        rightContainer.add(feedCard, BorderLayout.CENTER);
         return rightContainer;
     }
 
-    private JButton createQuickActionButton(String title, String subtitle, String targetModule) {
-        JButton button = new JButton("<html><b>" + title + "</b><br><span style='color:#94A3B8; font-size:10px;'>"
-                + subtitle + "</span></html>");
-        button.setHorizontalAlignment(SwingConstants.LEFT);
-        button.putClientProperty(com.formdev.flatlaf.FlatClientProperties.STYLE, "arc: 12");
-        button.setBackground(new Color(20, 31, 54));
-        button.setForeground(DesktopTheme.TEXT);
-        button.setFocusPainted(false);
-        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(234, 88, 12, 60), 1, true),
-                BorderFactory.createEmptyBorder(6, 10, 6, 10)
-        ));
-        button.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseEntered(MouseEvent e) {
-                button.setBackground(new Color(30, 45, 76));
-                button.setBorder(BorderFactory.createCompoundBorder(
-                        BorderFactory.createLineBorder(DesktopTheme.PRIMARY, 1, true),
-                        BorderFactory.createEmptyBorder(6, 10, 6, 10)
-                ));
-            }
-
-            @Override
-            public void mouseExited(MouseEvent e) {
-                button.setBackground(new Color(20, 31, 54));
-                button.setBorder(BorderFactory.createCompoundBorder(
-                        BorderFactory.createLineBorder(new Color(234, 88, 12, 60), 1, true),
-                        BorderFactory.createEmptyBorder(6, 10, 6, 10)
-                ));
-            }
-        });
-        button.addActionListener(event -> navigate.accept(targetModule));
+    private QuickActionButton addQuickButton(String title, String subtitle,
+                                             VectorIcons.Kind iconKind, Color glowAccent, String targetModule) {
+        QuickActionButton button = new QuickActionButton(title, subtitle, iconKind, glowAccent,
+                () -> navigate.accept(targetModule));
+        quickButtons.add(button);
         return button;
     }
 
-    private void refresh() {
+    private void refresh(boolean userInitiated) {
         if (closed || !loading.compareAndSet(false, true)) {
             return;
         }
-        loadStatus.setText("Actualizando…");
-        loadStatus.setForeground(DesktopTheme.SECONDARY);
+        heroBanner.setSyncStatus("Sincronizando telemetría…", DesktopTheme.SKY);
 
-        UiTasks.run(this, "No fue posible cargar el dashboard.", controller::load, this::showSnapshot,
+        UiTasks.run(this, "No fue posible cargar el dashboard.", controller::load,
+                snapshot -> {
+                    showSnapshot(snapshot);
+                    if (userInitiated && !closed) {
+                        ToastNotification.show(this,
+                                "Centro de comando sincronizado",
+                                ToastNotification.Type.SUCCESS);
+                    }
+                },
                 message -> {
                     if (!closed) {
-                        loadStatus.setText("Error al actualizar");
-                        loadStatus.setForeground(DesktopTheme.RED);
-                        dbBadge.setText("● Sin conexión a BD");
-                        dbBadge.setForeground(DesktopTheme.RED);
+                        heroBanner.setSyncStatus("Sin conexión activa", DesktopTheme.RED);
+                        heroBanner.setConnectionStatus(false, "Sin conexión a BD");
                         connectionStatus.accept(false);
+                        if (userInitiated) {
+                            ToastNotification.show(this,
+                                    "Sin conexión a la base de datos",
+                                    ToastNotification.Type.ERROR);
+                        }
                     }
                     loading.set(false);
                 });
@@ -454,43 +404,45 @@ public final class DashboardPanel extends DesktopPanel {
             return;
         }
 
-        // Actualizar KPIs
-        setKpiValue("peopleInside", snapshot.peopleInside());
-        setKpiValue("pendingRequests", snapshot.pendingRequests());
-        setKpiValue("visitsToday", snapshot.visitsToday());
-        setKpiValue("openIncidents", snapshot.openIncidents());
+        setKpiValue("peopleInside", snapshot.peopleInside(), snapshot.hourlyTrend());
+        setKpiValue("pendingRequests", snapshot.pendingRequests(), null);
+        setKpiValue("visitsToday", snapshot.visitsToday(), snapshot.hourlyTrend());
+        setKpiValue("openIncidents", snapshot.openIncidents(), null);
 
-        // Notificar badge en MainFrame si existe
         if (pendingApprovalsBadge != null) {
             pendingApprovalsBadge.accept(snapshot.pendingRequests());
         }
 
-        // Actualizar Gráficos
-        chartsPanel.updateData(snapshot.accessFlow(), snapshot.visitsDistribution());
+        chartsPanel.updateData(snapshot);
 
-        // Actualizar Tabla de Visitas Recientes
         visitsModel.setRowCount(0);
         snapshot.recentVisits().forEach(visit -> visitsModel.addRow(new Object[]{
                 visit.person(), visit.company(), visit.state(), visit.entryTime()
         }));
 
-        // Actualizar Feed de Actividad (Timeline)
         showTimeline(snapshot.recentActivity());
 
-        // Estado de conexión y hora
-        dbBadge.setText("● Base de datos conectada");
-        dbBadge.setForeground(DesktopTheme.GREEN);
-        loadStatus.setText("Actualizado " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
-        loadStatus.setForeground(DesktopTheme.MUTED);
+        heroBanner.setConnectionStatus(true, "Base de datos conectada");
+        heroBanner.setSyncStatus(
+                "Actualizado " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")),
+                DesktopTheme.MUTED
+        );
 
         connectionStatus.accept(true);
         loading.set(false);
     }
 
-    private void setKpiValue(String key, Long value) {
-        InteractiveKpiCard card = cards.get(key);
+    private void setKpiValue(String key, Long value, List<DashboardSnapshot.HourlyTrendPoint> trend) {
+        SparklineKpiCard card = cards.get(key);
         if (card != null) {
-            card.setValue(value == null ? "—" : String.valueOf(value), value != null && value > 0);
+            if (trend != null && trend.size() >= 3) {
+                double[] series = new double[trend.size()];
+                for (int i = 0; i < trend.size(); i++) {
+                    series[i] = trend.get(i).count();
+                }
+                card.setSparklineSeries(series);
+            }
+            card.animateToValue(value);
         }
     }
 
@@ -500,12 +452,11 @@ public final class DashboardPanel extends DesktopPanel {
             JLabel empty = new JLabel("No hay actividad reciente.");
             empty.setForeground(DesktopTheme.MUTED);
             empty.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-            empty.setBorder(BorderFactory.createEmptyBorder(10, 8, 10, 8));
+            empty.setBorder(BorderFactory.createEmptyBorder(10, 6, 10, 6));
             timelineList.add(empty);
         } else {
-            for (DashboardSnapshot.ActivityItem item : items) {
-                timelineList.add(new TimelineNode(item));
-                timelineList.add(Box.createVerticalStrut(4));
+            for (int i = 0; i < items.size(); i++) {
+                timelineList.add(new TimelineNode(items.get(i), i < items.size() - 1));
             }
         }
         timelineList.revalidate();
@@ -514,78 +465,134 @@ public final class DashboardPanel extends DesktopPanel {
 
     @Override
     void onActivate() {
-        refresh();
+        heroBanner.startAnimations();
+        chartsPanel.startAmbientAnimations();
         refreshTimer.start();
-        clockTimer.start();
+        refresh(false);
     }
 
     @Override
     void onDeactivate() {
-        refreshTimer.stop();
-        clockTimer.stop();
+        stopAllTimers();
+    }
+
+    @Override
+    public void removeNotify() {
+        stopAllTimers();
+        super.removeNotify();
     }
 
     @Override
     public void close() {
         closed = true;
+        stopAllTimers();
+    }
+
+    private void stopAllTimers() {
         refreshTimer.stop();
-        clockTimer.stop();
+        heroBanner.stopAnimations();
+        chartsPanel.stopAnimations();
+        cards.values().forEach(SparklineKpiCard::stopAllAnimations);
+        quickButtons.forEach(QuickActionButton::stopAnimations);
+    }
+
+    private static final class ScrollableVerticalPanel extends JPanel implements Scrollable {
+        private ScrollableVerticalPanel() {
+            setOpaque(false);
+            setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return 16;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return Math.max(48, visibleRect.height - 32);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
+        }
     }
 
     /**
-     * Tarjeta interactiva de KPI con bordes redondeados (RoundRectangle2D),
-     * barra superior de acento, icono distintivo, cifra grande, subtítulo y click para navegar.
+     * Tarjeta KPI elevada (DesertCardPanel) con contenedor circular translúcido para el ícono,
+     * animación Count-Up, píldora de tendencia y Mini-Sparkline suavizado en la esquina inferior derecha.
      */
-    private static final class InteractiveKpiCard extends JPanel {
+    private static final class SparklineKpiCard extends DesertCardPanel {
+        private static final long COUNT_DURATION_NANOS = 460_000_000L;
+
         private final JLabel valueLabel = new JLabel("—");
-        private final JLabel subtitleLabel = new JLabel();
-        private final Color accentColor;
-        private boolean hovered;
+        private final SparklineCanvas sparklineCanvas;
+        private final Timer countTimer;
+        private Long targetValue;
+        private long countStartNanos;
 
-        private InteractiveKpiCard(String icon, String title, String description, Color accent, Runnable onClick) {
-            super(new BorderLayout(0, 6));
-            this.accentColor = accent;
-            setOpaque(false);
-            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
+        private SparklineKpiCard(VectorIcons.Kind iconKind, String title, String trendText,
+                                 String description, Color accent, double[] initialSeries, Runnable onClick) {
+            super(new BorderLayout(0, 6), 16, new Insets(13, 16, 12, 16));
+            setInteractive(true, accent);
+            setTopAccentStrip(accent);
+            this.sparklineCanvas = new SparklineCanvas(accent, initialSeries);
 
-            // Cabecera: Título e Icono
-            JPanel head = new JPanel(new BorderLayout());
+            // Cabecera: Título + Ícono en contenedor circular translúcido
+            JPanel head = new JPanel(new BorderLayout(8, 0));
             head.setOpaque(false);
-            JLabel titleLabel = new JLabel(title);
-            titleLabel.setFont(new Font("Segoe UI", Font.BOLD, 12));
-            titleLabel.setForeground(DesktopTheme.MUTED);
+            JLabel titleLbl = new JLabel(title);
+            titleLbl.setFont(new Font("Segoe UI", Font.BOLD, 12));
+            titleLbl.setForeground(DesktopTheme.MUTED);
 
-            JLabel iconLabel = new JLabel(icon);
-            iconLabel.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 15));
-            head.add(titleLabel, BorderLayout.WEST);
-            head.add(iconLabel, BorderLayout.EAST);
+            CircleIconBadge circleBadge = new CircleIconBadge(VectorIcons.of(iconKind, 16, accent), accent);
+            head.add(titleLbl, BorderLayout.CENTER);
+            head.add(circleBadge, BorderLayout.EAST);
             add(head, BorderLayout.NORTH);
 
-            // Cifra grande
-            valueLabel.setFont(new Font("Segoe UI", Font.BOLD, 30));
+            // Cifra principal animada
+            valueLabel.setFont(new Font("Segoe UI", Font.BOLD, 31));
             valueLabel.setForeground(DesktopTheme.TEXT);
             add(valueLabel, BorderLayout.CENTER);
 
-            // Subtítulo descriptivo
-            subtitleLabel.setText(description);
-            subtitleLabel.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-            subtitleLabel.setForeground(DesktopTheme.MUTED);
-            add(subtitleLabel, BorderLayout.SOUTH);
+            // Fila inferior: Píldora de variación + subtítulo a la izquierda y Mini-Sparkline a la derecha
+            JPanel bottomRow = new JPanel(new BorderLayout(8, 0));
+            bottomRow.setOpaque(false);
+
+            JPanel trendStack = new JPanel();
+            trendStack.setOpaque(false);
+            trendStack.setLayout(new BoxLayout(trendStack, BoxLayout.Y_AXIS));
+
+            TrendPill trendPill = new TrendPill(trendText, accent);
+            trendPill.setAlignmentX(LEFT_ALIGNMENT);
+
+            JLabel descLbl = new JLabel(description);
+            descLbl.setFont(new Font("Segoe UI", Font.PLAIN, 10));
+            descLbl.setForeground(DesktopTheme.MUTED);
+            descLbl.setAlignmentX(LEFT_ALIGNMENT);
+
+            trendStack.add(trendPill);
+            trendStack.add(Box.createVerticalStrut(3));
+            trendStack.add(descLbl);
+
+            bottomRow.add(trendStack, BorderLayout.CENTER);
+            bottomRow.add(sparklineCanvas, BorderLayout.EAST);
+            add(bottomRow, BorderLayout.SOUTH);
+
+            this.countTimer = new Timer(16, e -> stepCountUp());
+            this.countTimer.setCoalesce(true);
 
             addMouseListener(new MouseAdapter() {
-                @Override
-                public void mouseEntered(MouseEvent e) {
-                    hovered = true;
-                    repaint();
-                }
-
-                @Override
-                public void mouseExited(MouseEvent e) {
-                    hovered = false;
-                    repaint();
-                }
-
                 @Override
                 public void mouseClicked(MouseEvent e) {
                     if (onClick != null) {
@@ -595,13 +602,76 @@ public final class DashboardPanel extends DesktopPanel {
             });
         }
 
-        private void setValue(String val, boolean hasValue) {
-            valueLabel.setText(val);
-            if (hasValue) {
-                valueLabel.setForeground(DesktopTheme.TEXT);
-            } else {
-                valueLabel.setForeground(new Color(148, 163, 184, 160));
+        private void setSparklineSeries(double[] series) {
+            sparklineCanvas.setSeries(series);
+        }
+
+        private void animateToValue(Long newValue) {
+            this.targetValue = newValue;
+            if (newValue == null) {
+                countTimer.stop();
+                valueLabel.setText("—");
+                valueLabel.setForeground(new Color(168, 159, 145, 160));
+                sparklineCanvas.setProgress(1.0);
+                return;
             }
+            valueLabel.setForeground(DesktopTheme.TEXT);
+            if (newValue <= 0) {
+                countTimer.stop();
+                valueLabel.setText("0");
+                sparklineCanvas.setProgress(1.0);
+                return;
+            }
+            countStartNanos = System.nanoTime();
+            valueLabel.setText("0");
+            sparklineCanvas.setProgress(0.0);
+            if (!countTimer.isRunning()) {
+                countTimer.start();
+            }
+        }
+
+        private void stepCountUp() {
+            if (targetValue == null) {
+                countTimer.stop();
+                return;
+            }
+            double raw = (System.nanoTime() - countStartNanos) / (double) COUNT_DURATION_NANOS;
+            if (raw >= 1.0) {
+                valueLabel.setText(String.valueOf(targetValue));
+                sparklineCanvas.setProgress(1.0);
+                countTimer.stop();
+                return;
+            }
+            double eased = 1.0 - Math.pow(1.0 - Math.max(0.0, raw), 3.0);
+            valueLabel.setText(String.valueOf(Math.round(targetValue * eased)));
+            sparklineCanvas.setProgress(eased);
+        }
+
+        private void stopAllAnimations() {
+            countTimer.stop();
+            stopAnimations();
+            if (targetValue != null) {
+                valueLabel.setText(String.valueOf(targetValue));
+            }
+            sparklineCanvas.setProgress(1.0);
+        }
+
+        @Override
+        public void removeNotify() {
+            countTimer.stop();
+            super.removeNotify();
+        }
+    }
+
+    private static final class CircleIconBadge extends JComponent {
+        private final Icon icon;
+        private final Color accent;
+
+        private CircleIconBadge(Icon icon, Color accent) {
+            this.icon = icon;
+            this.accent = accent;
+            setPreferredSize(new Dimension(34, 34));
+            setOpaque(false);
         }
 
         @Override
@@ -609,46 +679,42 @@ public final class DashboardPanel extends DesktopPanel {
             Graphics2D g2 = (Graphics2D) g.create();
             try {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                int w = getWidth();
-                int h = getHeight();
+                int s = Math.min(getWidth(), getHeight()) - 2;
+                g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 38));
+                g2.fill(new Ellipse2D.Double(1, 1, s, s));
+                g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 95));
+                g2.setStroke(new BasicStroke(1.1f));
+                g2.draw(new Ellipse2D.Double(1, 1, s, s));
 
-                // Fondo Glassmorphism
-                g2.setColor(hovered ? DesktopTheme.PANEL_HOVER : DesktopTheme.PANEL);
-                g2.fill(new RoundRectangle2D.Float(0, 0, w - 1, h - 1, 16, 16));
-
-                // Barra superior de acento temático
-                g2.setColor(accentColor);
-                g2.fill(new RoundRectangle2D.Float(1, 1, w - 3, 4, 4, 4));
-
-                // Borde redondeado
-                g2.setColor(hovered ? accentColor : DesktopTheme.BORDER);
-                g2.setStroke(new BasicStroke(hovered ? 1.5f : 1.0f));
-                g2.draw(new RoundRectangle2D.Float(0, 0, w - 1, h - 1, 16, 16));
+                int ix = (getWidth() - icon.getIconWidth()) / 2;
+                int iy = (getHeight() - icon.getIconHeight()) / 2;
+                icon.paintIcon(this, g2, ix, iy);
             } finally {
                 g2.dispose();
             }
-            super.paintComponent(g);
         }
     }
 
-    /**
-     * Renderer de insignias redondeadas (Píldoras) con color según estado semántico.
-     */
-    private static final class StateBadgeRenderer extends DefaultTableCellRenderer {
+    private static final class TrendPill extends JComponent {
+        private final String text;
+        private final Color accent;
+
+        private TrendPill(String text, Color accent) {
+            this.text = text;
+            this.accent = accent;
+            setOpaque(false);
+            setFont(new Font("Segoe UI", Font.BOLD, 10));
+        }
+
         @Override
-        public Component getTableCellRendererComponent(
-                JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
-            String text = value == null ? "" : value.toString();
-            return new StateBadgeComponent(text);
+        public Dimension getPreferredSize() {
+            FontMetrics fm = getFontMetrics(getFont());
+            return new Dimension(fm.stringWidth(text) + 14, 19);
         }
-    }
 
-    private static final class StateBadgeComponent extends JComponent {
-        private final String state;
-
-        private StateBadgeComponent(String state) {
-            this.state = state;
-            setPreferredSize(new Dimension(130, 28));
+        @Override
+        public Dimension getMaximumSize() {
+            return getPreferredSize();
         }
 
         @Override
@@ -658,51 +724,17 @@ public final class DashboardPanel extends DesktopPanel {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
-                Color textColor;
-                Color bgPill;
-                Color borderPill;
-
-                String norm = state.toLowerCase(Locale.ROOT);
-                if (norm.contains("dentro") || norm.contains("aprobado") || norm.contains("activo")) {
-                    textColor = DesktopTheme.GREEN;
-                    bgPill = DesktopTheme.GREEN_SOFT;
-                    borderPill = new Color(16, 185, 129, 90);
-                } else if (norm.contains("pendiente")) {
-                    textColor = DesktopTheme.AMBER;
-                    bgPill = DesktopTheme.AMBER_SOFT;
-                    borderPill = new Color(245, 158, 11, 90);
-                } else if (norm.contains("rechaz") || norm.contains("incidente") || norm.contains("prohib")) {
-                    textColor = DesktopTheme.RED;
-                    bgPill = DesktopTheme.RED_SOFT;
-                    borderPill = new Color(239, 68, 68, 90);
-                } else {
-                    textColor = DesktopTheme.SECONDARY;
-                    bgPill = new Color(6, 182, 212, 35);
-                    borderPill = new Color(6, 182, 212, 80);
-                }
-
                 int w = getWidth();
                 int h = getHeight();
+                g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 32));
+                g2.fill(new RoundRectangle2D.Float(0, 0, w - 1, h - 1, h, h));
+                g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 85));
+                g2.draw(new RoundRectangle2D.Float(0, 0, w - 1, h - 1, h, h));
 
-                g2.setFont(new Font("Segoe UI", Font.BOLD, 11));
+                g2.setFont(getFont());
+                g2.setColor(accent);
                 FontMetrics fm = g2.getFontMetrics();
-                int textW = fm.stringWidth(state);
-                int pillW = Math.min(w - 12, textW + 18);
-                int pillH = 22;
-                int pillX = 6;
-                int pillY = (h - pillH) / 2;
-
-                g2.setColor(bgPill);
-                g2.fill(new RoundRectangle2D.Float(pillX, pillY, pillW, pillH, pillH, pillH));
-
-                g2.setColor(borderPill);
-                g2.setStroke(new BasicStroke(1.0f));
-                g2.draw(new RoundRectangle2D.Float(pillX, pillY, pillW, pillH, pillH, pillH));
-
-                g2.setColor(textColor);
-                int tx = pillX + (pillW - textW) / 2;
-                int ty = pillY + ((pillH - fm.getHeight()) / 2) + fm.getAscent();
-                g2.drawString(state, tx, ty);
+                g2.drawString(text, 7, ((h - fm.getHeight()) / 2) + fm.getAscent());
             } finally {
                 g2.dispose();
             }
@@ -710,72 +742,294 @@ public final class DashboardPanel extends DesktopPanel {
     }
 
     /**
-     * Nodo de la línea de tiempo vertical para eventos de actividad reciente.
+     * Mini-Sparkline suavizado en Java2D dentro de cada tarjeta KPI.
      */
-    private static final class TimelineNode extends JPanel {
-        private TimelineNode(DashboardSnapshot.ActivityItem item) {
-            super(new BorderLayout(10, 0));
+    private static final class SparklineCanvas extends JComponent {
+        private final Color accent;
+        private double[] series;
+        private double progress = 1.0;
+
+        private SparklineCanvas(Color accent, double[] series) {
+            this.accent = accent;
+            this.series = series == null ? new double[]{2, 5, 4, 7, 6} : series.clone();
+            setPreferredSize(new Dimension(76, 30));
             setOpaque(false);
-            setBorder(BorderFactory.createEmptyBorder(4, 2, 4, 2));
+        }
 
-            // Indicador de punto de timeline
-            JPanel dotCol = new JPanel() {
+        private void setSeries(double[] newSeries) {
+            if (newSeries != null && newSeries.length >= 2) {
+                this.series = newSeries.clone();
+                repaint();
+            }
+        }
+
+        private void setProgress(double progress) {
+            this.progress = progress;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            if (series == null || series.length < 2) {
+                return;
+            }
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+
+                int w = getWidth();
+                int h = getHeight();
+                double pad = 4.0;
+                double plotW = Math.max(10.0, (w - pad * 2.0) * Math.max(0.15, progress));
+                double plotH = Math.max(8.0, h - pad * 2.0);
+
+                double min = Double.MAX_VALUE;
+                double max = -Double.MAX_VALUE;
+                for (double v : series) {
+                    min = Math.min(min, v);
+                    max = Math.max(max, v);
+                }
+                double span = Math.max(1.0, max - min);
+
+                int n = series.length;
+                double[] xs = new double[n];
+                double[] ys = new double[n];
+                for (int i = 0; i < n; i++) {
+                    xs[i] = pad + (plotW * i) / (n - 1.0);
+                    ys[i] = pad + plotH - ((series[i] - min) / span) * plotH;
+                }
+
+                Path2D.Double line = new Path2D.Double();
+                line.moveTo(xs[0], ys[0]);
+                for (int i = 0; i < n - 1; i++) {
+                    double midX = (xs[i] + xs[i + 1]) / 2.0;
+                    line.curveTo(midX, ys[i], midX, ys[i + 1], xs[i + 1], ys[i + 1]);
+                }
+
+                Path2D.Double fill = new Path2D.Double(line);
+                fill.lineTo(xs[n - 1], h - 1.0);
+                fill.lineTo(xs[0], h - 1.0);
+                fill.closePath();
+
+                g2.setPaint(new GradientPaint(
+                        0f, 0f, new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 68),
+                        0f, h, new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 0)
+                ));
+                g2.fill(fill);
+
+                g2.setColor(accent);
+                g2.setStroke(new BasicStroke(1.9f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(line);
+
+                g2.fill(new Ellipse2D.Double(xs[n - 1] - 2.6, ys[n - 1] - 2.6, 5.2, 5.2));
+            } finally {
+                g2.dispose();
+            }
+        }
+    }
+
+    private static final class QuickActionButton extends JButton {
+        private final Color glowColor;
+        private final Timer hoverTimer;
+        private boolean hovered;
+        private float hoverProgress = 0f;
+
+        private QuickActionButton(String title, String subtitle, VectorIcons.Kind iconKind,
+                                  Color glowColor, Runnable action) {
+            this.glowColor = glowColor;
+            setLayout(new BorderLayout(8, 0));
+            setOpaque(false);
+            setContentAreaFilled(false);
+            setFocusPainted(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+
+            JLabel iconLabel = new JLabel(VectorIcons.of(iconKind, 17, glowColor));
+            iconLabel.setVerticalAlignment(SwingConstants.CENTER);
+            add(iconLabel, BorderLayout.WEST);
+
+            JPanel textStack = new JPanel();
+            textStack.setOpaque(false);
+            textStack.setLayout(new BoxLayout(textStack, BoxLayout.Y_AXIS));
+
+            JLabel titleLbl = new JLabel(title);
+            titleLbl.setFont(new Font("Segoe UI", Font.BOLD, 11));
+            titleLbl.setForeground(DesktopTheme.TEXT);
+
+            JLabel subLbl = new JLabel(subtitle);
+            subLbl.setFont(new Font("Segoe UI", Font.PLAIN, 10));
+            subLbl.setForeground(DesktopTheme.MUTED);
+
+            textStack.add(titleLbl);
+            textStack.add(subLbl);
+            add(textStack, BorderLayout.CENTER);
+
+            this.hoverTimer = new Timer(16, e -> {
+                float target = hovered ? 1f : 0f;
+                float delta = 0.15f;
+                if (Math.abs(hoverProgress - target) <= delta) {
+                    hoverProgress = target;
+                    ((Timer) e.getSource()).stop();
+                } else {
+                    hoverProgress += hovered ? delta : -delta;
+                }
+                repaint();
+            });
+            this.hoverTimer.setCoalesce(true);
+
+            addMouseListener(new MouseAdapter() {
                 @Override
-                protected void paintComponent(Graphics g) {
-                    super.paintComponent(g);
-                    Graphics2D g2 = (Graphics2D) g.create();
-                    try {
-                        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                        Color dotColor = DesktopTheme.PRIMARY;
-                        String t = (item.type() == null ? "" : item.type()).toLowerCase(Locale.ROOT);
-                        if (t.contains("aprob") || t.contains("in") || t.contains("crea")) {
-                            dotColor = DesktopTheme.GREEN;
-                        } else if (t.contains("rechaz") || t.contains("inci") || t.contains("err")) {
-                            dotColor = DesktopTheme.RED;
-                        } else if (t.contains("pend")) {
-                            dotColor = DesktopTheme.AMBER;
-                        }
-
-                        // Punto circular
-                        g2.setColor(dotColor);
-                        g2.fillOval(3, 4, 8, 8);
-                        // Anillo tenue
-                        g2.setColor(new Color(dotColor.getRed(), dotColor.getGreen(), dotColor.getBlue(), 60));
-                        g2.drawOval(1, 2, 12, 12);
-                    } finally {
-                        g2.dispose();
+                public void mouseEntered(MouseEvent e) {
+                    hovered = true;
+                    if (!hoverTimer.isRunning()) {
+                        hoverTimer.start();
                     }
                 }
-            };
-            dotCol.setOpaque(false);
-            dotCol.setPreferredSize(new Dimension(16, 28));
-            add(dotCol, BorderLayout.WEST);
 
-            // Contenido: Título + Hora + Detalle
-            JPanel content = new JPanel();
-            content.setOpaque(false);
-            content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hovered = false;
+                    if (!hoverTimer.isRunning()) {
+                        hoverTimer.start();
+                    }
+                }
+            });
+            addActionListener(e -> {
+                if (action != null) {
+                    action.run();
+                }
+            });
+        }
 
-            JPanel titleRow = new JPanel(new BorderLayout());
-            titleRow.setOpaque(false);
-            JLabel titleLabel = new JLabel(item.title() == null ? "Actividad" : item.title());
+        private void stopAnimations() {
+            hoverTimer.stop();
+            hoverProgress = 0f;
+            hovered = false;
+        }
+
+        @Override
+        public void removeNotify() {
+            stopAnimations();
+            super.removeNotify();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth();
+                int h = getHeight();
+
+                Color bg = DesktopTheme.blend(DesktopTheme.PANEL_SOLID, DesktopTheme.PANEL_HOVER_SOLID, hoverProgress);
+                g2.setColor(bg);
+                g2.fill(new RoundRectangle2D.Float(1, 1, w - 3, h - 3, 12, 12));
+
+                if (hoverProgress > 0.02f) {
+                    g2.setColor(new Color(glowColor.getRed(), glowColor.getGreen(), glowColor.getBlue(),
+                            Math.round(50 * hoverProgress)));
+                    g2.setStroke(new BasicStroke(2.6f));
+                    g2.draw(new RoundRectangle2D.Float(1.5f, 1.5f, w - 4f, h - 4f, 12, 12));
+                }
+
+                Color border = DesktopTheme.blend(DesktopTheme.BORDER, glowColor, hoverProgress);
+                g2.setColor(border);
+                g2.setStroke(new BasicStroke(1.0f + 0.4f * hoverProgress));
+                g2.draw(new RoundRectangle2D.Float(1, 1, w - 3, h - 3, 12, 12));
+            } finally {
+                g2.dispose();
+            }
+            super.paintComponent(g);
+        }
+    }
+
+    private static final class TimelineNode extends JPanel {
+        private TimelineNode(DashboardSnapshot.ActivityItem item, boolean showBottomDivider) {
+            super(new BorderLayout(0, 3));
+            setOpaque(false);
+            setAlignmentX(LEFT_ALIGNMENT);
+            setBorder(BorderFactory.createCompoundBorder(
+                    showBottomDivider
+                            ? BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(255, 255, 255, 16))
+                            : BorderFactory.createEmptyBorder(),
+                    BorderFactory.createEmptyBorder(7, 4, 8, 14)
+            ));
+
+            Color dotColor = resolveDotColor(item.type());
+
+            JPanel topRow = new JPanel(new BorderLayout(8, 0));
+            topRow.setOpaque(false);
+
+            String rawTitle = item.title() == null || item.title().isBlank() ? "Actividad" : item.title();
+            JLabel titleLabel = new JLabel(rawTitle, new StatusDotIcon(dotColor), SwingConstants.LEFT);
+            titleLabel.setIconTextGap(8);
             titleLabel.setFont(new Font("Segoe UI", Font.BOLD, 12));
             titleLabel.setForeground(DesktopTheme.TEXT);
+            titleLabel.setMinimumSize(new Dimension(40, 18));
 
-            JLabel timeLabel = new JLabel(item.timestamp());
+            String rawTime = item.timestamp() == null ? "" : item.timestamp();
+            JLabel timeLabel = new JLabel(rawTime, SwingConstants.RIGHT);
             timeLabel.setFont(new Font("Segoe UI", Font.PLAIN, 10));
             timeLabel.setForeground(DesktopTheme.MUTED);
 
-            titleRow.add(titleLabel, BorderLayout.WEST);
-            titleRow.add(timeLabel, BorderLayout.EAST);
-            content.add(titleRow);
+            topRow.add(titleLabel, BorderLayout.CENTER);
+            topRow.add(timeLabel, BorderLayout.EAST);
+            add(topRow, BorderLayout.NORTH);
 
-            JLabel detailLabel = new JLabel(item.detail() == null ? "" : item.detail());
+            String rawDetail = item.detail() == null ? "" : item.detail();
+            JLabel detailLabel = new JLabel(rawDetail, SwingConstants.LEFT);
             detailLabel.setFont(new Font("Segoe UI", Font.PLAIN, 11));
             detailLabel.setForeground(DesktopTheme.MUTED);
-            content.add(detailLabel);
+            detailLabel.setBorder(BorderFactory.createEmptyBorder(0, 18, 0, 0));
+            detailLabel.setMinimumSize(new Dimension(40, 16));
+            add(detailLabel, BorderLayout.CENTER);
+        }
 
-            add(content, BorderLayout.CENTER);
+        private static Color resolveDotColor(String type) {
+            String t = (type == null ? "" : type).toLowerCase(Locale.ROOT);
+            if (t.contains("aprob") || t.contains("checkin") || t.contains("check_in") || t.contains("crea") || t.contains("exitoso")) {
+                return DesktopTheme.TEAL;
+            }
+            if (t.contains("rechaz") || t.contains("inci") || t.contains("err") || t.contains("fallido") || t.contains("bloq")) {
+                return DesktopTheme.RED;
+            }
+            if (t.contains("pend") || t.contains("olvido")) {
+                return DesktopTheme.SAND_GOLD;
+            }
+            return DesktopTheme.PRIMARY;
+        }
+    }
+
+    private static final class StatusDotIcon implements Icon {
+        private final Color color;
+
+        private StatusDotIcon(Color color) {
+            this.color = color;
+        }
+
+        @Override
+        public int getIconWidth() {
+            return 10;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return 10;
+        }
+
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 60));
+                g2.fill(new Ellipse2D.Double(x, y, 10.0, 10.0));
+                g2.setColor(color);
+                g2.fill(new Ellipse2D.Double(x + 2.0, y + 2.0, 6.0, 6.0));
+            } finally {
+                g2.dispose();
+            }
         }
     }
 }

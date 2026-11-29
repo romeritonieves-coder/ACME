@@ -11,6 +11,7 @@ public class PersonaDto {
     private Integer id;
     private String nombre;
     private String documentoIdentidad;
+    private String codigoTarjetaRfid;
     private String tipoPersona;
     private Integer empresaId;
     private String empresaNombre;

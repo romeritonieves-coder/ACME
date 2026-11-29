@@ -22,6 +22,18 @@ public class Usuario {
 
     private Empresa empresa;
 
+    private String codigoTarjetaRfid;
+
+    @Builder.Default
+    private Boolean huellaHabilitada = false;
+
+    private String huellaToken;
+
+    @Builder.Default
+    private Boolean rostroHabilitado = false;
+
+    private String rostroToken;
+
     @Builder.Default
     private Boolean estaActivo = true;
 

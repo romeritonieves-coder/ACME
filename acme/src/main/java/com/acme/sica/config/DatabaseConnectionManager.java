@@ -15,7 +15,7 @@ public final class DatabaseConnectionManager implements AutoCloseable {
     private static final Logger LOGGER = Logger.getLogger(DatabaseConnectionManager.class.getName());
 
     private static final String DEFAULT_URL =
-            "jdbc:mysql://localhost:3307/sica_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=America/Bogota";
+            "jdbc:mysql://localhost:3307/sica_db?useSSL=false&allowPublicKeyRetrieval=true&useUnicode=true&characterEncoding=UTF-8&serverTimezone=America/Bogota";
 
     private final HikariDataSource dataSource;
     private final ThreadLocal<Connection> transactionConnection = new ThreadLocal<>();
@@ -27,6 +27,8 @@ public final class DatabaseConnectionManager implements AutoCloseable {
         config.setJdbcUrl(setting("sica.db.url", "SICA_DB_URL", DEFAULT_URL));
         config.setUsername(setting("sica.db.username", "SICA_DB_USERNAME", "root"));
         config.setPassword(requiredPassword());
+        config.addDataSourceProperty("useUnicode", "true");
+        config.addDataSourceProperty("characterEncoding", "UTF-8");
         config.setMaximumPoolSize(10);
         config.setMinimumIdle(1);
         config.setConnectionTimeout(10_000);

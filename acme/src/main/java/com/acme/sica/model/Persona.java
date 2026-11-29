@@ -16,6 +16,8 @@ public class Persona {
 
     private String documentoIdentidad;
 
+    private String codigoTarjetaRfid;
+
     private Empresa empresa;
 
     private String tipoPersona; // Trabajador, Invitado

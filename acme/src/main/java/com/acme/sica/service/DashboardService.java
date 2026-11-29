@@ -2,7 +2,6 @@ package com.acme.sica.service;
 
 import com.acme.sica.dto.DashboardSnapshot;
 import com.acme.sica.model.BitacoraAuditoria;
-import com.acme.sica.model.Notificacion;
 import com.acme.sica.model.Usuario;
 import com.acme.sica.repository.BitacoraAuditoriaRepository;
 import com.acme.sica.repository.DashboardRepository;
@@ -59,13 +58,15 @@ public final class DashboardService {
                 user.getId(), companyId, companyScoped);
         List<DashboardSnapshot.DonutSliceItem> visitsDistribution = dashboardRepository.findVisitsDistribution(
                 user.getId(), companyId, companyScoped);
+        List<DashboardSnapshot.HourlyTrendPoint> hourlyTrend = dashboardRepository.findHourlyAccessTrend(
+                user.getId(), companyId, companyScoped);
 
         List<DashboardSnapshot.ActivityItem> activity = sessions.hasPermission("AUDITORIA_VER")
                 ? loadAuditActivity()
                 : loadNotifications(user.getId());
         verifyDatabase();
         return new DashboardSnapshot(peopleInside, pendingRequests, openIncidents, visitsToday,
-                recentVisits, activity, accessFlow, visitsDistribution);
+                recentVisits, activity, accessFlow, visitsDistribution, hourlyTrend, 120L);
     }
 
     private List<DashboardSnapshot.ActivityItem> loadAuditActivity() {

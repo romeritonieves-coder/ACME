@@ -14,6 +14,9 @@ public final class MainController {
         addIfAllowed(modules, "portería", "Portería", "◈", "ACCESO_CHECKIN", "ACCESO_CHECKOUT",
                 "ACCESO_SOLICITAR", "ACCESO_PASE_TEMPORAL", "ACCESO_REGULARIZAR");
         addIfAllowed(modules, "aprobaciones", "Aprobaciones", "✓", "ACCESO_APROBAR");
+        if (canAccessUsuariosModule()) {
+            modules.add(new Module("usuarios", "Usuarios", "◈"));
+        }
         addIfAllowed(modules, "personas", "Personas", "◎", "USUARIOS_VER", "USUARIOS_CREAR",
                 "USUARIOS_EDITAR", "ACCESO_CHECKIN");
         addIfAllowed(modules, "empresas", "Empresas", "▦", "USUARIOS_VER");
@@ -22,6 +25,16 @@ public final class MainController {
         addIfAllowed(modules, "evacuación", "Evacuación", "⌖", "EVACUACION_VER");
         addIfAllowed(modules, "auditoría", "Bitácora de auditoría", "≡", "AUDITORIA_VER");
         return List.copyOf(modules);
+    }
+
+    private boolean canAccessUsuariosModule() {
+        String role = sessions.getCurrentRole();
+        if (role == null) {
+            return false;
+        }
+        boolean allowedRole = "Superusuario".equalsIgnoreCase(role)
+                || "Recursos Humanos".equalsIgnoreCase(role);
+        return allowedRole && sessions.hasPermission("USUARIOS_VER");
     }
 
     private void addIfAllowed(List<Module> modules, String id, String label, String icon, String... permissions) {

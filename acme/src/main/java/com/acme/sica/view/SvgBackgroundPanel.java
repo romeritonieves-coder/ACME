@@ -13,6 +13,8 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URL;
@@ -25,9 +27,10 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Panel de fondo con soporte para imágenes raster (BufferedImage cover con interpolación bicúbica),
- * overlay con gradiente oscuro al 55%-65% para garantizar contraste AA/AAA,
- * y fallback automático a SVG o gradiente base sin lanzar excepciones.
+ * Fondo desértico persistente para MainFrame y LoginFrame:
+ * combina imagen raster / SVG en modo cover con degradado crepuscular (#12131C -> #261E33),
+ * estrellas tenues y siluetas vectoriales de cañones/mesetas del desierto para que las
+ * tarjetas translúcidas revelen profundidad atmosférica manteniendo contraste AA/AAA.
  */
 public final class SvgBackgroundPanel extends JPanel implements AutoCloseable {
     private static final Logger LOGGER = Logger.getLogger(SvgBackgroundPanel.class.getName());
@@ -37,6 +40,13 @@ public final class SvgBackgroundPanel extends JPanel implements AutoCloseable {
         Thread thread = new Thread(task, "sica-background-renderer");
         thread.setDaemon(true);
         return thread;
+    };
+
+    private static final double[][] STARS = {
+            {0.07, 0.08, 1.5}, {0.14, 0.16, 1.1}, {0.22, 0.06, 1.8}, {0.31, 0.13, 1.2},
+            {0.39, 0.05, 1.4}, {0.48, 0.11, 1.7}, {0.57, 0.07, 1.1}, {0.65, 0.15, 1.6},
+            {0.73, 0.06, 1.3}, {0.82, 0.12, 1.9}, {0.89, 0.07, 1.2}, {0.94, 0.18, 1.4},
+            {0.19, 0.24, 1.0}, {0.52, 0.21, 1.2}, {0.78, 0.23, 1.1}
     };
 
     private final String imageResourcePath;
@@ -66,7 +76,8 @@ public final class SvgBackgroundPanel extends JPanel implements AutoCloseable {
     public SvgBackgroundPanel(java.awt.LayoutManager layout, String imageResourcePath) {
         super(layout);
         this.imageResourcePath = imageResourcePath;
-        setOpaque(false);
+        setOpaque(true);
+        setBackground(DesktopTheme.BACKGROUND);
         loadSources();
         addComponentListener(new ComponentAdapter() {
             @Override
@@ -88,7 +99,7 @@ public final class SvgBackgroundPanel extends JPanel implements AutoCloseable {
                 if (url != null) {
                     loadedRaster = ImageIO.read(url);
                 } else {
-                    LOGGER.info(() -> "Resource " + imageResourcePath + " not found; fallback to SVG will be used.");
+                    LOGGER.info(() -> "Resource " + imageResourcePath + " not found; fallback desert scene will be used.");
                 }
             } catch (IOException | IllegalArgumentException failure) {
                 LOGGER.log(Level.INFO, "Could not load raster background image: " + imageResourcePath, failure);
@@ -172,9 +183,16 @@ public final class SvgBackgroundPanel extends JPanel implements AutoCloseable {
             g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
+            // 1. Base crepuscular (#12131C -> #261E33)
+            g2.setPaint(new GradientPaint(
+                    0, 0, new Color(0x12, 0x13, 0x1C),
+                    0, height, new Color(0x26, 0x1E, 0x33)
+            ));
+            g2.fillRect(0, 0, width, height);
+
             boolean drawn = false;
 
-            // 1. Try Raster Image Cover
+            // 2. Imagen Raster en modo cover si existe
             if (loadedRaster != null) {
                 int imgW = loadedRaster.getWidth();
                 int imgH = loadedRaster.getHeight();
@@ -189,7 +207,7 @@ public final class SvgBackgroundPanel extends JPanel implements AutoCloseable {
                 }
             }
 
-            // 2. Try SVG Fallback Cover
+            // 3. Fallback SVG si no hay raster
             if (!drawn && fallbackSvgIcon != null) {
                 double scale = Math.max((double) width / fallbackSvgIcon.getIconWidth(),
                         (double) height / fallbackSvgIcon.getIconHeight());
@@ -201,35 +219,84 @@ public final class SvgBackgroundPanel extends JPanel implements AutoCloseable {
                         svgG.translate(offsetX, offsetY);
                         svgG.scale(scale, scale);
                         fallbackSvgIcon.paintIcon(this, svgG, 0, 0);
-                        drawn = true;
                     } finally {
                         svgG.dispose();
                     }
                 }
             }
 
-            // 3. Try Dark Slate Gradient Base if nothing drawn
-            if (!drawn) {
-                g2.setPaint(new GradientPaint(0, 0, DesktopTheme.BACKGROUND,
-                        width, height, DesktopTheme.BACKGROUND_SECONDARY));
-                g2.fillRect(0, 0, width, height);
+            // 4. Velo atmosférico crepuscular (#12131C -> #261E33) para contraste AA/AAA
+            g2.setPaint(new GradientPaint(
+                    0, 0, new Color(0x12, 0x13, 0x1C, drawn ? 132 : 85),
+                    0, height, new Color(0x26, 0x1E, 0x33, drawn ? 158 : 115)
+            ));
+            g2.fillRect(0, 0, width, height);
+
+            // 5. Resplandor cálido de horizonte y estrellas tenues
+            g2.setPaint(new GradientPaint(
+                    0, height * 0.45f, new Color(0xD9, 0x5D, 0x39, 0),
+                    0, height, new Color(0xD9, 0x5D, 0x39, 36)
+            ));
+            g2.fillRect(0, (int) (height * 0.45), width, (int) Math.ceil(height * 0.55));
+
+            for (double[] star : STARS) {
+                double sx = star[0] * width;
+                double sy = star[1] * height;
+                double sr = star[2];
+                g2.setColor(new Color(0xF5, 0xEF, 0xE6, 110));
+                g2.fill(new Ellipse2D.Double(sx - sr, sy - sr, sr * 2.0, sr * 2.0));
             }
 
-            // 4. Dark Overlay Gradient (55% - 65% opacity) to guarantee AA/AAA contrast on all text
-            GradientPaint overlay = new GradientPaint(
-                    0, 0, new Color(15, 23, 42, 142), // ~56%
-                    0, height, new Color(11, 17, 32, 165) // ~65%
-            );
-            g2.setPaint(overlay);
-            g2.fillRect(0, 0, width, height);
+            // 6. Siluetas vectoriales sutiles de cañones/mesetas del desierto en el horizonte inferior
+            paintDesertCanyons(g2, width, height, drawn ? 92 : 165);
 
             return image;
         } catch (RuntimeException failure) {
-            LOGGER.log(Level.WARNING, "Error creating background composite; fallback to solid gradient.", failure);
+            LOGGER.log(Level.WARNING, "Error creating background composite; fallback to twilight gradient.", failure);
             return null;
         } finally {
             g2.dispose();
         }
+    }
+
+    private static void paintDesertCanyons(Graphics2D g2, int w, int h, int alpha) {
+        // Cordillera lejana de mesetas
+        Path2D.Double farMesa = new Path2D.Double();
+        farMesa.moveTo(0, h);
+        farMesa.lineTo(0, h * 0.72);
+        farMesa.lineTo(w * 0.08, h * 0.70);
+        farMesa.lineTo(w * 0.12, h * 0.60);
+        farMesa.lineTo(w * 0.22, h * 0.60);
+        farMesa.lineTo(w * 0.26, h * 0.73);
+        farMesa.lineTo(w * 0.41, h * 0.74);
+        farMesa.lineTo(w * 0.45, h * 0.64);
+        farMesa.lineTo(w * 0.56, h * 0.64);
+        farMesa.lineTo(w * 0.61, h * 0.75);
+        farMesa.lineTo(w * 0.76, h * 0.72);
+        farMesa.lineTo(w * 0.82, h * 0.57);
+        farMesa.lineTo(w * 0.94, h * 0.57);
+        farMesa.lineTo(w, h * 0.68);
+        farMesa.lineTo(w, h);
+        farMesa.closePath();
+        g2.setColor(new Color(0x2B, 0x1F, 0x33, Math.min(220, alpha)));
+        g2.fill(farMesa);
+
+        // Cañón cercano en primer plano oscuro
+        Path2D.Double nearCanyon = new Path2D.Double();
+        nearCanyon.moveTo(0, h);
+        nearCanyon.lineTo(0, h * 0.83);
+        nearCanyon.lineTo(w * 0.15, h * 0.80);
+        nearCanyon.lineTo(w * 0.21, h * 0.86);
+        nearCanyon.lineTo(w * 0.38, h * 0.85);
+        nearCanyon.lineTo(w * 0.48, h * 0.79);
+        nearCanyon.lineTo(w * 0.63, h * 0.84);
+        nearCanyon.lineTo(w * 0.79, h * 0.81);
+        nearCanyon.lineTo(w * 0.88, h * 0.75);
+        nearCanyon.lineTo(w, h * 0.78);
+        nearCanyon.lineTo(w, h);
+        nearCanyon.closePath();
+        g2.setColor(new Color(0x14, 0x13, 0x1F, Math.min(235, alpha + 35)));
+        g2.fill(nearCanyon);
     }
 
     @Override
@@ -242,9 +309,13 @@ public final class SvgBackgroundPanel extends JPanel implements AutoCloseable {
         }
         Graphics2D fallback = (Graphics2D) graphics.create();
         try {
-            fallback.setPaint(new GradientPaint(0, 0, DesktopTheme.BACKGROUND,
-                    getWidth(), getHeight(), DesktopTheme.BACKGROUND_SECONDARY));
+            fallback.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            fallback.setPaint(new GradientPaint(
+                    0, 0, DesktopTheme.BACKGROUND,
+                    0, getHeight(), DesktopTheme.BACKGROUND_SECONDARY
+            ));
             fallback.fillRect(0, 0, getWidth(), getHeight());
+            paintDesertCanyons(fallback, getWidth(), getHeight(), 140);
         } finally {
             fallback.dispose();
         }

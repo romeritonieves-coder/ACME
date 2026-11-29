@@ -5,16 +5,19 @@ import com.acme.sica.model.Persona;
 import com.acme.sica.model.PersonaEstadoAcceso;
 
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 public class PersonaRepository extends JdbcRepositorySupport {
     private static final String SELECT = """
-            SELECT p.id, p.nombre, p.documento_identidad, p.tipo_persona, p.motivo_restriccion,
-                   p.telefono, p.url_foto, p.created_at, p.updated_at,
-                   e.id AS empresa_id, e.nombre AS empresa_nombre, e.nit AS empresa_nit,
+            SELECT p.*,
+                   e.id AS empresa_id_ref, e.nombre AS empresa_nombre, e.nit AS empresa_nit,
                    e.ubicacion AS empresa_ubicacion, e.contacto_principal AS empresa_contacto,
                    e.telefono AS empresa_telefono, e.esta_activa AS empresa_activa,
                    s.id AS estado_id, s.nombre_estado AS estado_nombre
@@ -29,6 +32,31 @@ public class PersonaRepository extends JdbcRepositorySupport {
 
     public Optional<Persona> findByDocumentoIdentidad(String documentoIdentidad) {
         return queryOne(SELECT + " WHERE p.documento_identidad = ?", this::map, documentoIdentidad);
+    }
+
+    public Optional<Persona> findByCodigoTarjetaRfid(String codigoTarjetaRfid) {
+        if (codigoTarjetaRfid == null || codigoTarjetaRfid.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return queryOne(SELECT + " WHERE UPPER(p.codigo_tarjeta_rfid) = UPPER(?)",
+                    this::map, codigoTarjetaRfid.trim());
+        } catch (RuntimeException ignored) {
+            // Compatibilidad si una base antigua aún no agregó codigo_tarjeta_rfid en personas
+            return Optional.empty();
+        }
+    }
+
+    public List<Persona> findWithTarjetaRfid() {
+        try {
+            return query(SELECT + """
+                     WHERE p.codigo_tarjeta_rfid IS NOT NULL
+                       AND p.codigo_tarjeta_rfid <> ''
+                     ORDER BY p.nombre
+                    """, this::map);
+        } catch (RuntimeException ignored) {
+            return List.of();
+        }
     }
 
     public List<Persona> findByEmpresaId(Integer empresaId) {
@@ -75,8 +103,9 @@ public class PersonaRepository extends JdbcRepositorySupport {
     }
 
     private Persona map(ResultSet rs) throws SQLException {
+        Set<String> cols = columnLabels(rs);
         Empresa empresa = null;
-        int empresaId = rs.getInt("empresa_id");
+        int empresaId = rs.getInt("empresa_id_ref");
         if (!rs.wasNull()) {
             empresa = Empresa.builder().id(empresaId).nombre(rs.getString("empresa_nombre"))
                     .nit(rs.getString("empresa_nit")).ubicacion(rs.getString("empresa_ubicacion"))
@@ -85,8 +114,14 @@ public class PersonaRepository extends JdbcRepositorySupport {
         }
         Timestamp created = rs.getTimestamp("created_at");
         Timestamp updated = rs.getTimestamp("updated_at");
+        String rfid = cols.contains("codigo_tarjeta_rfid") ? rs.getString("codigo_tarjeta_rfid") : null;
+        if (rfid != null && rfid.isBlank()) {
+            rfid = null;
+        }
         return Persona.builder().id(rs.getInt("id")).nombre(rs.getString("nombre"))
-                .documentoIdentidad(rs.getString("documento_identidad")).empresa(empresa)
+                .documentoIdentidad(rs.getString("documento_identidad"))
+                .codigoTarjetaRfid(rfid)
+                .empresa(empresa)
                 .tipoPersona(rs.getString("tipo_persona"))
                 .estadoAcceso(PersonaEstadoAcceso.builder().id(rs.getInt("estado_id"))
                         .nombreEstado(rs.getString("estado_nombre")).build())
@@ -94,5 +129,16 @@ public class PersonaRepository extends JdbcRepositorySupport {
                 .urlFoto(rs.getString("url_foto"))
                 .createdAt(created == null ? null : created.toLocalDateTime())
                 .updatedAt(updated == null ? null : updated.toLocalDateTime()).build();
+    }
+
+    private static Set<String> columnLabels(ResultSet rs) throws SQLException {
+        ResultSetMetaData meta = rs.getMetaData();
+        int count = meta.getColumnCount();
+        Set<String> set = new HashSet<>(count * 2);
+        for (int i = 1; i <= count; i++) {
+            set.add(meta.getColumnLabel(i).toLowerCase(Locale.ROOT));
+            set.add(meta.getColumnName(i).toLowerCase(Locale.ROOT));
+        }
+        return set;
     }
 }

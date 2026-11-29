@@ -29,6 +29,16 @@ public class UsuarioService {
                 usuarioRepository::findAll);
     }
 
+    public List<Rol> listarRoles() {
+        return operations.execute("USUARIOS_VER", "CONSULTAR_ROLES", "roles", null,
+                rolRepository::findAll);
+    }
+
+    public List<Empresa> listarEmpresas() {
+        return operations.execute("USUARIOS_VER", "CONSULTAR_EMPRESAS_USUARIOS", "empresas", null,
+                empresaRepository::findByEstaActivaTrue);
+    }
+
     public Usuario crear(Usuario usuario, String passwordPlano) {
         return operations.execute("USUARIOS_CREAR", "CREAR_USUARIO", "usuarios", null, () -> {
             if (usuario == null || usuario.getNombre() == null || usuario.getNombre().isBlank()
@@ -37,15 +47,20 @@ public class UsuarioService {
                     || usuario.getRol().getId() == null) {
                 throw new IllegalArgumentException("Nombre, correo, rol y contraseña son obligatorios.");
             }
-            if (usuarioRepository.findByEmail(usuario.getEmail()).isPresent()) {
+            String email = usuario.getEmail().trim();
+            if (usuarioRepository.findByEmail(email).isPresent()) {
                 throw new IllegalArgumentException("Ya existe un usuario con ese correo.");
             }
+            validateUniqueRfid(usuario.getCodigoTarjetaRfid(), null);
+
             Rol role = rolRepository.findById(usuario.getRol().getId())
                     .orElseThrow(() -> new IllegalArgumentException("Rol no encontrado."));
             Empresa company = loadCompany(usuario.getEmpresa());
             if ("Funcionario de Empresa".equalsIgnoreCase(role.getNombreRol()) && company == null) {
                 throw new IllegalArgumentException("El rol Funcionario de Empresa requiere una empresa.");
             }
+            usuario.setNombre(usuario.getNombre().trim());
+            usuario.setEmail(email);
             usuario.setRol(role);
             usuario.setEmpresa(company);
             usuario.setPassword(BCrypt.hashpw(passwordPlano, BCrypt.gensalt(12)));
@@ -64,22 +79,33 @@ public class UsuarioService {
             Usuario user = usuarioRepository.findById(cambios.getId())
                     .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado."));
             if (cambios.getNombre() != null && !cambios.getNombre().isBlank()) {
-                user.setNombre(cambios.getNombre());
+                user.setNombre(cambios.getNombre().trim());
             }
             if (cambios.getEmail() != null && !cambios.getEmail().isBlank()) {
-                usuarioRepository.findByEmail(cambios.getEmail()).filter(other -> !other.getId().equals(user.getId()))
-                        .ifPresent(other -> { throw new IllegalArgumentException("El correo ya está en uso."); });
-                user.setEmail(cambios.getEmail());
+                String email = cambios.getEmail().trim();
+                usuarioRepository.findByEmail(email)
+                        .filter(other -> !other.getId().equals(user.getId()))
+                        .ifPresent(other -> {
+                            throw new IllegalArgumentException("El correo ya está en uso.");
+                        });
+                user.setEmail(email);
             }
+            validateUniqueRfid(cambios.getCodigoTarjetaRfid(), user.getId());
+
             if (cambios.getRol() != null && cambios.getRol().getId() != null) {
                 user.setRol(rolRepository.findById(cambios.getRol().getId())
                         .orElseThrow(() -> new IllegalArgumentException("Rol no encontrado.")));
             }
-            if (cambios.getEmpresa() != null) {
-                user.setEmpresa(loadCompany(cambios.getEmpresa()));
-            }
-            if (Boolean.FALSE.equals(cambios.getEstaActivo())) {
-                user.setEstaActivo(false);
+            user.setEmpresa(loadCompany(cambios.getEmpresa()));
+
+            user.setCodigoTarjetaRfid(cambios.getCodigoTarjetaRfid());
+            user.setHuellaHabilitada(Boolean.TRUE.equals(cambios.getHuellaHabilitada()));
+            user.setHuellaToken(cambios.getHuellaToken());
+            user.setRostroHabilitado(Boolean.TRUE.equals(cambios.getRostroHabilitado()));
+            user.setRostroToken(cambios.getRostroToken());
+
+            if (cambios.getEstaActivo() != null) {
+                user.setEstaActivo(cambios.getEstaActivo());
             }
             if (nuevaPassword != null && !nuevaPassword.isBlank()) {
                 user.setPassword(BCrypt.hashpw(nuevaPassword, BCrypt.gensalt(12)));
@@ -112,12 +138,31 @@ public class UsuarioService {
         });
     }
 
-    private Empresa loadCompany(Empresa company) {
-        if (company == null) {
-            return null;
+    public void desbloquear(Integer id) {
+        operations.execute("USUARIOS_EDITAR", "DESBLOQUEAR_USUARIO", "usuarios", id, () -> {
+            Usuario user = usuarioRepository.findById(id)
+                    .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado."));
+            user.setIntentosFallidos(0);
+            user.setEstaActivo(true);
+            usuarioRepository.save(user);
+        });
+    }
+
+    private void validateUniqueRfid(String rfid, Integer currentUserId) {
+        if (rfid == null || rfid.isBlank()) {
+            return;
         }
-        if (company.getId() == null) {
-            throw new IllegalArgumentException("Empresa no válida.");
+        usuarioRepository.findByCodigoTarjetaRfid(rfid.trim())
+                .filter(other -> currentUserId == null || !other.getId().equals(currentUserId))
+                .ifPresent(other -> {
+                    throw new IllegalArgumentException(
+                            "La tarjeta RFID '" + rfid.trim() + "' ya pertenece a " + other.getNombre() + ".");
+                });
+    }
+
+    private Empresa loadCompany(Empresa company) {
+        if (company == null || company.getId() == null) {
+            return null;
         }
         return empresaRepository.findById(company.getId())
                 .orElseThrow(() -> new IllegalArgumentException("Empresa no encontrada."));

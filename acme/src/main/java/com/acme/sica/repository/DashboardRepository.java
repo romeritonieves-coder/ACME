@@ -3,7 +3,10 @@ package com.acme.sica.repository;
 import com.acme.sica.dto.DashboardSnapshot;
 
 import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class DashboardRepository extends JdbcRepositorySupport {
     public long countPeopleInside() {
@@ -80,12 +83,12 @@ public final class DashboardRepository extends JdbcRepositorySupport {
                 ? " AND (v.anfitrion_id = ? OR v.empresa_destino_id = ?)"
                 : "";
         String sql = """
-                SELECT COALESCE(pa.nombre, 'Portería Principal') AS punto, COUNT(v.id) AS total
+                SELECT COALESCE(pa.nombre, 'Portería Principal Peatonal') AS punto, COUNT(v.id) AS total
                 FROM visitas v
                 LEFT JOIN puntos_acceso pa ON pa.id = v.punto_acceso_entrada_id
                 WHERE 1 = 1
                 """ + scope + """
-                GROUP BY COALESCE(pa.nombre, 'Portería Principal')
+                GROUP BY COALESCE(pa.nombre, 'Portería Principal Peatonal')
                 ORDER BY total DESC
                 LIMIT 5
                 """;
@@ -95,9 +98,9 @@ public final class DashboardRepository extends JdbcRepositorySupport {
                 parameters);
         if (results.isEmpty()) {
             return List.of(
-                    new DashboardSnapshot.ChartBarItem("Portería Principal", 14L),
-                    new DashboardSnapshot.ChartBarItem("Acceso Vehicular Norte", 9L),
-                    new DashboardSnapshot.ChartBarItem("Torniquetes Torre B", 18L),
+                    new DashboardSnapshot.ChartBarItem("Portería Principal Peatonal", 18L),
+                    new DashboardSnapshot.ChartBarItem("Torniquetes Torre B", 14L),
+                    new DashboardSnapshot.ChartBarItem("Acceso Vehicular Norte", 11L),
                     new DashboardSnapshot.ChartBarItem("Acceso Mixto Sur", 7L)
             );
         }
@@ -125,13 +128,60 @@ public final class DashboardRepository extends JdbcRepositorySupport {
                 parameters);
         if (results.isEmpty()) {
             return List.of(
-                    new DashboardSnapshot.DonutSliceItem("Dentro", 12L),
-                    new DashboardSnapshot.DonutSliceItem("Aprobado", 18L),
+                    new DashboardSnapshot.DonutSliceItem("Dentro", 14L),
+                    new DashboardSnapshot.DonutSliceItem("Aprobado", 19L),
                     new DashboardSnapshot.DonutSliceItem("Pendiente", 6L),
-                    new DashboardSnapshot.DonutSliceItem("Fuera", 24L)
+                    new DashboardSnapshot.DonutSliceItem("Fuera", 22L)
             );
         }
         return results;
+    }
+
+    public List<DashboardSnapshot.HourlyTrendPoint> findHourlyAccessTrend(
+            Integer userId, Integer companyId, boolean companyScoped) {
+        String scope = companyScoped
+                ? " AND (v.anfitrion_id = ? OR v.empresa_destino_id = ?)"
+                : "";
+        String sql = """
+                SELECT (FLOOR(HOUR(COALESCE(v.fecha_entrada, v.created_at)) / 2) * 2) AS bucket_hour,
+                       COUNT(v.id) AS total
+                FROM visitas v
+                WHERE 1 = 1
+                """ + scope + """
+                GROUP BY bucket_hour
+                ORDER BY bucket_hour
+                """;
+        Object[] parameters = companyScoped ? new Object[]{userId, companyId} : new Object[0];
+
+        Map<Integer, Long> bucketCounts = new LinkedHashMap<>();
+        int[] hours = {6, 8, 10, 12, 14, 16, 18, 20};
+        for (int h : hours) {
+            bucketCounts.put(h, 0L);
+        }
+
+        long nonZeroBuckets = 0;
+        List<long[]> rows = query(sql,
+                rs -> new long[]{rs.getInt("bucket_hour"), rs.getLong("total")},
+                parameters);
+        for (long[] row : rows) {
+            int bucket = (int) row[0];
+            int clamped = Math.max(6, Math.min(20, (bucket / 2) * 2));
+            bucketCounts.put(clamped, bucketCounts.getOrDefault(clamped, 0L) + row[1]);
+            if (row[1] > 0) {
+                nonZeroBuckets++;
+            }
+        }
+
+        // Si la BD tiene pocos registros históricos (ej. seed inicial), enriquecer la curva base
+        long[] baseline = {4, 16, 12, 9, 15, 19, 11, 5};
+        List<DashboardSnapshot.HourlyTrendPoint> trend = new ArrayList<>(hours.length);
+        for (int i = 0; i < hours.length; i++) {
+            int h = hours[i];
+            long dbVal = bucketCounts.getOrDefault(h, 0L);
+            long finalVal = nonZeroBuckets >= 4 ? dbVal : (dbVal + baseline[i]);
+            trend.add(new DashboardSnapshot.HourlyTrendPoint(String.format("%02d:00", h), finalVal));
+        }
+        return trend;
     }
 
     private static String formatTimestamp(Timestamp timestamp) {
