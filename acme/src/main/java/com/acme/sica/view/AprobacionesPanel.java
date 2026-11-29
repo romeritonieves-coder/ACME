@@ -3,7 +3,11 @@ package com.acme.sica.view;
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.AprobacionesController;
 import com.acme.sica.controller.DashboardController;
+import com.acme.sica.domain.exception.ValidationException;
+import com.acme.sica.domain.validation.InputValidator;
 import com.acme.sica.dto.DashboardSnapshot;
+import com.acme.sica.infrastructure.adapter.in.swing.SwingValidationHelper;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.model.VwSolicitudesPendientes;
 import com.acme.sica.pattern.observer.AccesoEvento;
 import com.acme.sica.pattern.observer.AccesoObserver;
@@ -41,7 +45,6 @@ import java.awt.Font;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Executors;
@@ -95,8 +98,12 @@ public final class AprobacionesPanel extends DesktopPanel implements AccesoObser
     private volatile boolean closed;
 
     public AprobacionesPanel(SicaApplicationContext context) {
-        controller = new AprobacionesController(context);
-        dashboardController = new DashboardController(context);
+        this(context.appContainer());
+    }
+
+    public AprobacionesPanel(AppContainer container) {
+        controller = new AprobacionesController(container);
+        dashboardController = new DashboardController(container);
         searchTimer = new Timer(180, event -> applyFilters());
         searchTimer.setRepeats(false);
         controller.suscribir(this);
@@ -350,16 +357,16 @@ public final class AprobacionesPanel extends DesktopPanel implements AccesoObser
         LocalDate date = null;
         if (!dateQuery.isBlank()) {
             try {
-                date = LocalDate.parse(dateQuery);
-                dateFilter.setBorder(javax.swing.UIManager.getBorder("TextField.border"));
-            } catch (DateTimeParseException invalidDate) {
-                dateFilter.setBorder(BorderFactory.createLineBorder(DesktopTheme.RED));
-                status.setText("La fecha debe tener el formato AAAA-MM-DD.");
+                date = InputValidator.parseOptionalIsoDate(dateQuery, "fecha", "Fecha de filtro");
+                SwingValidationHelper.restoreBorder(dateFilter);
+            } catch (ValidationException invalidDate) {
+                SwingValidationHelper.highlightInvalidField(dateFilter);
+                status.setText(invalidDate.getMessage());
                 status.setForeground(DesktopTheme.AMBER);
                 return;
             }
         } else {
-            dateFilter.setBorder(javax.swing.UIManager.getBorder("TextField.border"));
+            SwingValidationHelper.restoreBorder(dateFilter);
         }
         LocalDate finalDate = date;
         List<VwSolicitudesPendientes> filtered = allRequests.stream().filter(request ->

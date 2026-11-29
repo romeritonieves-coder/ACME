@@ -2,6 +2,7 @@ package com.acme.sica.view;
 
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.AuditoriaController;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.model.BitacoraAuditoria;
 import com.acme.sica.view.components.CompactKpiStrip;
 import com.acme.sica.view.components.DesertCardPanel;
@@ -59,9 +60,13 @@ public final class AuditoriaPanel extends DesktopPanel {
     private final JTextField searchField = new JTextField(24);
     private final JLabel status = new JLabel(" ");
 
-    public AuditoriaPanel(SicaApplicationContext context) {
-        controller = new AuditoriaController(context);
+    public AuditoriaPanel(AppContainer container) {
+        controller = new AuditoriaController(container);
         buildUi();
+    }
+
+    public AuditoriaPanel(SicaApplicationContext context) {
+        this(context.appContainer());
     }
 
     private void buildUi() {

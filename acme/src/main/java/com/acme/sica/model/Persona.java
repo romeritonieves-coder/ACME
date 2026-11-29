@@ -30,6 +30,8 @@ public class Persona {
 
     private String urlFoto;
 
+    private String descripcion;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

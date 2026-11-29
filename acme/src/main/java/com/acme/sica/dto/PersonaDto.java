@@ -20,5 +20,6 @@ public class PersonaDto {
     private String motivoRestriccion;
     private String telefono;
     private String urlFoto;
+    private String descripcion;
     private boolean activo;
 }

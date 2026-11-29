@@ -1,48 +1,61 @@
 package com.acme.sica.controller;
 
 import com.acme.sica.config.SicaApplicationContext;
+import com.acme.sica.domain.port.in.UsuarioUseCase;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.model.Empresa;
 import com.acme.sica.model.Rol;
 import com.acme.sica.model.Usuario;
 
 import java.util.List;
 
+/**
+ * Controlador de administración de Usuarios: consume exclusivamente {@link UsuarioUseCase}.
+ */
 public final class UsuariosController {
-    private final SicaApplicationContext context;
+    private final UsuarioUseCase usuarioUseCase;
+
+    public UsuariosController(AppContainer container) {
+        this(container.usuarioUseCase());
+    }
+
+    public UsuariosController(UsuarioUseCase usuarioUseCase) {
+        this.usuarioUseCase = usuarioUseCase;
+    }
 
     public UsuariosController(SicaApplicationContext context) {
-        this.context = context;
+        this(context.appContainer().usuarioUseCase());
     }
 
     public List<Usuario> listar() {
-        return context.usuarioService().listar();
+        return usuarioUseCase.listar();
     }
 
     public List<Rol> listarRoles() {
-        return context.usuarioService().listarRoles();
+        return usuarioUseCase.listarRoles();
     }
 
     public List<Empresa> listarEmpresas() {
-        return context.usuarioService().listarEmpresas();
+        return usuarioUseCase.listarEmpresas();
     }
 
     public Usuario crear(Usuario usuario, String passwordPlano) {
-        return context.usuarioService().crear(usuario, passwordPlano);
+        return usuarioUseCase.crear(usuario, passwordPlano);
     }
 
     public Usuario actualizar(Usuario cambios, String nuevaPassword) {
-        return context.usuarioService().actualizar(cambios, nuevaPassword);
+        return usuarioUseCase.actualizar(cambios, nuevaPassword);
     }
 
     public void activar(Integer id) {
-        context.usuarioService().activar(id);
+        usuarioUseCase.activar(id);
     }
 
     public void desactivar(Integer id) {
-        context.usuarioService().desactivar(id);
+        usuarioUseCase.desactivar(id);
     }
 
     public void desbloquear(Integer id) {
-        context.usuarioService().desbloquear(id);
+        usuarioUseCase.desbloquear(id);
     }
 }

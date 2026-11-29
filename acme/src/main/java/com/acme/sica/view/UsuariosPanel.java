@@ -2,6 +2,10 @@ package com.acme.sica.view;
 
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.UsuariosController;
+import com.acme.sica.domain.exception.ValidationException;
+import com.acme.sica.domain.validation.InputValidator;
+import com.acme.sica.infrastructure.adapter.in.swing.SwingValidationHelper;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.model.Empresa;
 import com.acme.sica.model.Rol;
 import com.acme.sica.model.Usuario;
@@ -16,6 +20,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -43,6 +48,7 @@ import java.awt.Insets;
 import java.awt.Window;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
@@ -86,9 +92,13 @@ public final class UsuariosPanel extends DesktopPanel {
     private List<Rol> cachedRoles = new ArrayList<>();
     private List<Empresa> cachedEmpresas = new ArrayList<>();
 
-    public UsuariosPanel(SicaApplicationContext context) {
-        this.controller = new UsuariosController(context);
+    public UsuariosPanel(AppContainer container) {
+        this.controller = new UsuariosController(container);
         buildUi();
+    }
+
+    public UsuariosPanel(SicaApplicationContext context) {
+        this(context.appContainer());
     }
 
     private void buildUi() {
@@ -395,7 +405,7 @@ public final class UsuariosPanel extends DesktopPanel {
         dialog.setVisible(true);
         if (dialog.savedPayload != null) {
             FormPayload payload = dialog.savedPayload;
-            UiTasks.run(this, "No fue posible guardar el usuario.", () -> {
+            UiTasks.runValidated(this, Map.of(), statusLabel, () -> {
                 if (existing == null) {
                     return controller.crear(payload.user(), payload.plainPassword());
                 }
@@ -407,10 +417,6 @@ public final class UsuariosPanel extends DesktopPanel {
                                 : "Usuario actualizado: " + saved.getNombre(),
                         ToastNotification.Type.SUCCESS);
                 reloadData(false);
-            }, err -> {
-                statusLabel.setText(err);
-                statusLabel.setForeground(DesktopTheme.RED);
-                ToastNotification.show(this, err, ToastNotification.Type.ERROR);
             });
         }
     }
@@ -734,42 +740,57 @@ public final class UsuariosPanel extends DesktopPanel {
         }
 
         private void submitForm() {
-            String name = nameField.getText().trim();
-            String email = emailField.getText().trim();
+            Map<String, JComponent> fields = Map.of(
+                    "nombre", nameField,
+                    "email", emailField,
+                    "password", passwordField,
+                    "rol", roleCombo,
+                    "empresa", companyCombo,
+                    "rfid", rfidField
+            );
+            SwingValidationHelper.clearHighlights(
+                    nameField, emailField, passwordField, roleCombo, companyCombo, rfidField);
+
             String pwd = new String(passwordField.getPassword()).trim();
             RolOption selectedRole = (RolOption) roleCombo.getSelectedItem();
             EmpresaOption selectedCompany = (EmpresaOption) companyCombo.getSelectedItem();
 
-            if (name.isEmpty() || email.isEmpty() || selectedRole == null) {
-                formFeedback.setText("Complete nombre, correo electrónico y rol.");
-                formFeedback.setForeground(DesktopTheme.RED);
-                return;
-            }
-            if (existing == null && pwd.length() < 6) {
-                formFeedback.setText("La contraseña inicial debe tener al menos 6 caracteres.");
-                formFeedback.setForeground(DesktopTheme.RED);
-                return;
-            }
-            if (existing != null && !pwd.isEmpty() && pwd.length() < 6) {
-                formFeedback.setText("Si cambia la contraseña, use al menos 6 caracteres.");
-                formFeedback.setForeground(DesktopTheme.RED);
-                return;
-            }
-            if ("Funcionario de Empresa".equalsIgnoreCase(selectedRole.rol.getNombreRol())
-                    && (selectedCompany == null || selectedCompany.empresa == null)) {
-                formFeedback.setText("El rol Funcionario de Empresa requiere seleccionar una empresa.");
-                formFeedback.setForeground(DesktopTheme.RED);
+            final String validName;
+            final String validEmail;
+            final String validRfid;
+            try {
+                validName = InputValidator.validateNombre(
+                        nameField.getText(), "nombre", "Nombre completo", 3, 100);
+                validEmail = InputValidator.validateEmail(emailField.getText(), "email");
+                if (selectedRole == null || selectedRole.rol == null) {
+                    throw new ValidationException("rol", "Debe seleccionar un rol válido.");
+                }
+                if (existing == null && (pwd.length() < 6 || pwd.length() > 72)) {
+                    throw new ValidationException("password",
+                            "La contraseña inicial debe tener entre 6 y 72 caracteres.");
+                }
+                if (existing != null && !pwd.isEmpty() && (pwd.length() < 6 || pwd.length() > 72)) {
+                    throw new ValidationException("password",
+                            "Si cambia la contraseña, debe tener entre 6 y 72 caracteres.");
+                }
+                if ("Funcionario de Empresa".equalsIgnoreCase(selectedRole.rol.getNombreRol())
+                        && (selectedCompany == null || selectedCompany.empresa == null)) {
+                    throw new ValidationException("empresa",
+                            "El rol 'Funcionario de Empresa' requiere seleccionar una empresa asociada.");
+                }
+                validRfid = InputValidator.validateOptionalRfid(rfidField.getText(), "rfid");
+            } catch (ValidationException ex) {
+                SwingValidationHelper.handleValidationException(this, ex, fields, formFeedback);
                 return;
             }
 
-            String rfid = rfidField.getText().trim();
             Usuario payloadUser = Usuario.builder()
                     .id(existing == null ? null : existing.getId())
-                    .nombre(name)
-                    .email(email)
+                    .nombre(validName)
+                    .email(validEmail)
                     .rol(selectedRole.rol)
                     .empresa(selectedCompany == null ? null : selectedCompany.empresa)
-                    .codigoTarjetaRfid(rfid.isEmpty() ? null : rfid)
+                    .codigoTarjetaRfid(validRfid)
                     .huellaHabilitada(huellaEnabled)
                     .huellaToken(huellaEnabled ? huellaToken : null)
                     .rostroHabilitado(rostroEnabled)

@@ -3,6 +3,7 @@ package com.acme.sica.view;
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.EvacuacionController;
 import com.acme.sica.dto.EvacuacionPersonaDto;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.view.components.CompactKpiStrip;
 import com.acme.sica.view.components.DesertCardPanel;
 import com.acme.sica.view.components.ModernScrollBarUI;
@@ -65,9 +66,13 @@ public final class EvacuacionPanel extends DesktopPanel {
     private ScheduledFuture<?> refreshTask;
     private volatile boolean closed;
 
-    public EvacuacionPanel(SicaApplicationContext context) {
-        controller = new EvacuacionController(context);
+    public EvacuacionPanel(AppContainer container) {
+        controller = new EvacuacionController(container);
         buildUi();
+    }
+
+    public EvacuacionPanel(SicaApplicationContext context) {
+        this(context.appContainer());
     }
 
     private void buildUi() {

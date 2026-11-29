@@ -2,6 +2,10 @@ package com.acme.sica.view;
 
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.EmpresasController;
+import com.acme.sica.domain.exception.ValidationException;
+import com.acme.sica.domain.validation.InputValidator;
+import com.acme.sica.infrastructure.adapter.in.swing.SwingValidationHelper;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.model.Empresa;
 import com.acme.sica.security.SessionManager;
 import com.acme.sica.view.components.CompactKpiStrip;
@@ -13,6 +17,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -32,6 +37,7 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -64,9 +70,13 @@ public final class EmpresasPanel extends DesktopPanel {
     private final JLabel status = new JLabel(" ");
     private Integer selectedId;
 
-    public EmpresasPanel(SicaApplicationContext context) {
-        controller = new EmpresasController(context);
+    public EmpresasPanel(AppContainer container) {
+        controller = new EmpresasController(container);
         buildUi();
+    }
+
+    public EmpresasPanel(SicaApplicationContext context) {
+        this(context.appContainer());
     }
 
     private void buildUi() {
@@ -255,29 +265,61 @@ public final class EmpresasPanel extends DesktopPanel {
     }
 
     private void save() {
-        Empresa company = Empresa.builder()
-                .id(selectedId)
-                .nombre(name.getText().trim())
-                .nit(nit.getText().trim())
-                .ubicacion(location.getText().trim())
-                .contactoPrincipal(contact.getText().trim())
-                .telefono(phone.getText().trim())
-                .estaActiva(true)
-                .build();
-        UiTasks.run(this, "No fue posible guardar la empresa.", () -> controller.guardar(company), saved -> {
+        Map<String, JComponent> fields = formFieldMap();
+        SwingValidationHelper.clearHighlights(name, nit, location, contact, phone);
+        final Empresa company;
+        try {
+            String validName = InputValidator.validateNombre(
+                    name.getText(), "nombre", "Razón social / Nombre", 2, 100);
+            String validNit = InputValidator.validateNit(nit.getText(), "nit");
+            String validLocation = location.getText().trim().isEmpty() ? null : location.getText().trim();
+            if (validLocation != null && validLocation.length() > 100) {
+                throw new ValidationException("ubicacion", "La ubicación no puede superar 100 caracteres.");
+            }
+            String validContact = InputValidator.validateOptionalContacto(
+                    contact.getText(), "contacto", "Contacto principal");
+            String validPhone = InputValidator.validateTelefono(phone.getText(), "telefono", false);
+
+            company = Empresa.builder()
+                    .id(selectedId)
+                    .nombre(validName)
+                    .nit(validNit)
+                    .ubicacion(validLocation)
+                    .contactoPrincipal(validContact)
+                    .telefono(validPhone)
+                    .estaActiva(true)
+                    .build();
+        } catch (ValidationException ex) {
+            SwingValidationHelper.handleValidationException(this, ex, fields, status);
+            return;
+        }
+        UiTasks.runValidated(this, fields, status, () -> controller.guardar(company), saved -> {
             status.setText("Empresa guardada: " + saved.getNombre());
             status.setForeground(DesktopTheme.GREEN);
             ToastNotification.show(this, "Empresa registrada: " + saved.getNombre(), ToastNotification.Type.SUCCESS);
             reload();
-        }, this::showError);
+        });
+    }
+
+    private Map<String, JComponent> formFieldMap() {
+        return Map.of(
+                "nombre", name,
+                "nit", nit,
+                "ubicacion", location,
+                "contacto", contact,
+                "telefono", phone
+        );
     }
 
     private void delete() {
         if (selectedId == null) {
+            SwingValidationHelper.showWarningDialog(this,
+                    "Seleccione primero una empresa de la tabla para eliminar.",
+                    "Validación de datos · SICA");
             showError("Seleccione una empresa.");
             return;
         }
-        UiTasks.run(this, "No fue posible eliminar la empresa.",
+        UiTasks.runValidated(this, formFieldMap(), status,
                 () -> {
                     controller.eliminar(selectedId);
                     return null;
@@ -285,11 +327,12 @@ public final class EmpresasPanel extends DesktopPanel {
                     ToastNotification.show(this, "Empresa eliminada", ToastNotification.Type.WARNING);
                     clearForm();
                     reload();
-                }, this::showError);
+                });
     }
 
     private void clearForm() {
         selectedId = null;
+        SwingValidationHelper.clearHighlights(name, nit, location, contact, phone);
         table.clearSelection();
         name.setText("");
         nit.setText("");

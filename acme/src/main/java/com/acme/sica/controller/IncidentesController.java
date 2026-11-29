@@ -1,29 +1,42 @@
 package com.acme.sica.controller;
 
 import com.acme.sica.config.SicaApplicationContext;
+import com.acme.sica.domain.port.in.IncidenteUseCase;
 import com.acme.sica.dto.IncidenteDto;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.model.Usuario;
 import com.acme.sica.security.SessionManager;
 
 import java.util.List;
 
+/**
+ * Controlador de Incidentes de seguridad: consume exclusivamente {@link IncidenteUseCase}.
+ */
 public final class IncidentesController {
-    private final SicaApplicationContext context;
+    private final IncidenteUseCase incidenteUseCase;
+
+    public IncidentesController(AppContainer container) {
+        this(container.incidenteUseCase());
+    }
+
+    public IncidentesController(IncidenteUseCase incidenteUseCase) {
+        this.incidenteUseCase = incidenteUseCase;
+    }
 
     public IncidentesController(SicaApplicationContext context) {
-        this.context = context;
+        this(context.appContainer().incidenteUseCase());
     }
 
     public List<IncidenteDto> listar() {
-        return context.incidenteService().listarTodos();
+        return incidenteUseCase.listarTodos();
     }
 
     public IncidenteDto registrar(IncidenteDto dto) {
-        return context.incidenteService().registrarIncidente(dto, currentUser());
+        return incidenteUseCase.registrarIncidente(dto, currentUser());
     }
 
     public IncidenteDto actualizarEstado(Integer id, String estado, String acciones) {
-        return context.incidenteService().actualizarEstado(id, estado, acciones, currentUser());
+        return incidenteUseCase.actualizarEstado(id, estado, acciones, currentUser());
     }
 
     private Usuario currentUser() {

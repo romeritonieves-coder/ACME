@@ -86,7 +86,7 @@ public class PersonaService {
                     .documentoIdentidad(dto.getDocumentoIdentidad()).empresa(company)
                     .tipoPersona(dto.getTipoPersona() == null ? "Invitado" : dto.getTipoPersona())
                     .estadoAcceso(active).telefono(dto.getTelefono())
-                    .urlFoto(dto.getUrlFoto()).build();
+                    .urlFoto(dto.getUrlFoto()).descripcion(dto.getDescripcion()).build();
             return mapToDto(personaRepository.save(person));
         });
     }
@@ -108,6 +108,7 @@ public class PersonaService {
             person.setTipoPersona(dto.getTipoPersona());
             person.setTelefono(dto.getTelefono());
             person.setUrlFoto(dto.getUrlFoto());
+            person.setDescripcion(dto.getDescripcion());
             return mapToDto(personaRepository.save(person));
         });
     }
@@ -128,7 +129,7 @@ public class PersonaService {
                 .estadoAccesoNombre(person.getEstadoAcceso() == null ? "Desconocido"
                         : person.getEstadoAcceso().getNombreEstado())
                 .motivoRestriccion(person.getMotivoRestriccion()).telefono(person.getTelefono())
-                .urlFoto(person.getUrlFoto())
+                .urlFoto(person.getUrlFoto()).descripcion(person.getDescripcion())
                 .activo(person.getEstadoAcceso() != null
                         && "Activo".equalsIgnoreCase(person.getEstadoAcceso().getNombreEstado())).build();
     }

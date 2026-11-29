@@ -1,5 +1,8 @@
 package com.acme.sica.view;
 
+import com.acme.sica.domain.exception.ValidationException;
+import com.acme.sica.domain.validation.InputValidator;
+import com.acme.sica.infrastructure.adapter.in.swing.SwingValidationHelper;
 import com.formdev.flatlaf.FlatClientProperties;
 
 import javax.swing.BorderFactory;
@@ -200,10 +203,22 @@ public final class RfidReaderSimulatorDialog extends JDialog {
     }
 
     private void triggerScan() {
-        String code = cardCodeField.getText().trim();
-        if (code.isBlank()) {
+        SwingValidationHelper.clearHighlights(cardCodeField);
+        final String code;
+        try {
+            code = InputValidator.validateOptionalRfid(cardCodeField.getText(), "rfid");
+        } catch (ValidationException ex) {
+            SwingValidationHelper.handleValidationException(
+                    this, ex, java.util.Map.of("rfid", cardCodeField), statusLabel);
+            return;
+        }
+        if (code == null) {
+            SwingValidationHelper.highlightInvalidField(cardCodeField);
             statusLabel.setText("Ingrese o elija un código de tarjeta RFID válido.");
-            statusLabel.setForeground(DesktopTheme.RED);
+            statusLabel.setForeground(DesktopTheme.AMBER);
+            SwingValidationHelper.showWarningDialog(this,
+                    "Ingrese o elija un código de tarjeta RFID válido.",
+                    "Validación de datos · SICA");
             return;
         }
         if (readScanTimer != null && readScanTimer.isRunning()) {

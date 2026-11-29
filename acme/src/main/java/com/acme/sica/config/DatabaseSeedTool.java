@@ -48,18 +48,22 @@ public final class DatabaseSeedTool {
         if (Files.isDirectory(localSqlDir)) {
             return List.of(
                     localSqlDir.resolve("seed_20_empleados.sql"),
-                    localSqlDir.resolve("seed_dashboard_demo.sql")
+                    localSqlDir.resolve("seed_dashboard_demo.sql"),
+                    localSqlDir.resolve("update_perfiles_empleados.sql")
             );
         }
         return List.of(
                 Path.of("acme", "sql", "seed_20_empleados.sql"),
-                Path.of("acme", "sql", "seed_dashboard_demo.sql")
+                Path.of("acme", "sql", "seed_dashboard_demo.sql"),
+                Path.of("acme", "sql", "update_perfiles_empleados.sql")
         );
     }
 
     private static void ensureSchemaExtensions(Statement st) throws SQLException {
         ensureColumn(st, "personas", "codigo_tarjeta_rfid",
                 "ALTER TABLE personas ADD COLUMN codigo_tarjeta_rfid VARCHAR(40) NULL UNIQUE AFTER documento_identidad");
+        ensureColumn(st, "personas", "descripcion",
+                "ALTER TABLE personas ADD COLUMN descripcion TEXT NULL AFTER url_foto");
         ensureColumn(st, "usuarios", "codigo_tarjeta_rfid",
                 "ALTER TABLE usuarios ADD COLUMN codigo_tarjeta_rfid VARCHAR(40) NULL UNIQUE AFTER empresa_id");
         ensureColumn(st, "usuarios", "huella_habilitada",
@@ -70,6 +74,10 @@ public final class DatabaseSeedTool {
                 "ALTER TABLE usuarios ADD COLUMN rostro_habilitado BOOLEAN NOT NULL DEFAULT FALSE");
         ensureColumn(st, "usuarios", "rostro_token",
                 "ALTER TABLE usuarios ADD COLUMN rostro_token VARCHAR(120) NULL");
+        ensureColumn(st, "usuarios", "avatar_path",
+                "ALTER TABLE usuarios ADD COLUMN avatar_path VARCHAR(255) NULL AFTER rostro_token");
+        ensureColumn(st, "usuarios", "descripcion",
+                "ALTER TABLE usuarios ADD COLUMN descripcion TEXT NULL AFTER avatar_path");
     }
 
     private static void ensureColumn(Statement st, String table, String column, String alterSql) throws SQLException {

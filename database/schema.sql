@@ -102,6 +102,7 @@ CREATE TABLE personas (
     motivo_restriccion TEXT NULL, -- Si tiene 'Con Prohibicion de Ingreso'
     telefono VARCHAR(25) NULL,
     url_foto VARCHAR(255) NULL,
+    descripcion TEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT fk_personas_empresa

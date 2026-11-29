@@ -3,7 +3,11 @@ package com.acme.sica.view;
 import com.acme.sica.SicaApplication;
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.LoginController;
+import com.acme.sica.domain.exception.ValidationException;
+import com.acme.sica.domain.validation.InputValidator;
 import com.acme.sica.dto.LoginResponse;
+import com.acme.sica.infrastructure.adapter.in.swing.SwingValidationHelper;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.model.Usuario;
 import com.formdev.flatlaf.FlatClientProperties;
 
@@ -64,7 +68,7 @@ public final class LoginFrame extends JFrame {
     private static final Color PORTRAIT_BORDER = new Color(0x30, 0x36, 0x3D);
     private static volatile BufferedImage cachedSecurityTeamScaled;
 
-    private final SicaApplicationContext context;
+    private final AppContainer container;
     private final LoginController loginController;
     private final JTextField email = new JTextField(24);
     private final JPasswordField password = new JPasswordField(24);
@@ -80,9 +84,13 @@ public final class LoginFrame extends JFrame {
     private boolean handedOff;
 
     public LoginFrame(SicaApplicationContext context) {
+        this(context.appContainer());
+    }
+
+    public LoginFrame(AppContainer container) {
         super("SICA | ACME · Control Integrado de Acceso");
-        this.context = context;
-        this.loginController = new LoginController(context);
+        this.container = container;
+        this.loginController = new LoginController(container);
         Image windowIcon = SicaApplication.loadOfficialAppIcon();
         if (windowIcon != null) {
             setIconImage(windowIcon);
@@ -111,7 +119,7 @@ public final class LoginFrame extends JFrame {
                     background.close();
                 }
                 if (!handedOff) {
-                    context.close();
+                    container.close();
                 }
             }
         });
@@ -386,18 +394,31 @@ public final class LoginFrame extends JFrame {
     }
 
     private void authenticate() {
+        SwingValidationHelper.clearHighlights(email, password);
         char[] secret = password.getPassword();
         String address = email.getText().trim();
-        if (address.isBlank() || secret.length == 0) {
+        try {
+            address = InputValidator.validateEmail(address, "email");
+        } catch (ValidationException ex) {
             Arrays.fill(secret, '\0');
-            feedback.setText("Ingrese correo y contraseña.");
-            feedback.setForeground(DesktopTheme.AMBER);
+            SwingValidationHelper.handleValidationException(
+                    this, ex, java.util.Map.of("email", email), feedback);
             return;
         }
+        if (secret.length == 0) {
+            Arrays.fill(secret, '\0');
+            SwingValidationHelper.highlightInvalidField(password);
+            feedback.setText("El campo Contraseña es obligatorio.");
+            feedback.setForeground(DesktopTheme.AMBER);
+            SwingValidationHelper.showWarningDialog(this,
+                    "El campo Contraseña es obligatorio.", "Validación de datos · SICA");
+            return;
+        }
+        final String validAddress = address;
         setBusy(true, "Verificando credenciales seguras...");
         UiTasks.run(this, "No fue posible iniciar sesión.", () -> {
             try {
-                return loginController.autenticar(address, secret);
+                return loginController.autenticar(validAddress, secret);
             } finally {
                 Arrays.fill(secret, '\0');
             }
@@ -535,7 +556,7 @@ public final class LoginFrame extends JFrame {
         }
         handedOff = true;
         chaseStrip.stopAnimation();
-        new MainFrame(context).setVisible(true);
+        new MainFrame(container).setVisible(true);
         dispose();
     }
 }

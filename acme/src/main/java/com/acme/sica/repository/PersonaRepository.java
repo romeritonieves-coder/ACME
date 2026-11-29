@@ -81,19 +81,40 @@ public class PersonaRepository extends JdbcRepositorySupport {
         Integer empresaId = persona.getEmpresa() == null ? null : persona.getEmpresa().getId();
         Integer estadoId = persona.getEstadoAcceso() == null ? null : persona.getEstadoAcceso().getId();
         if (persona.getId() == null) {
-            persona.setId(insert("""
-                    INSERT INTO personas
-                    (nombre, documento_identidad, empresa_id, tipo_persona, estado_acceso_id,
-                     motivo_restriccion, telefono, url_foto)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """, persona.getNombre(), persona.getDocumentoIdentidad(), empresaId, persona.getTipoPersona(),
-                    estadoId, persona.getMotivoRestriccion(), persona.getTelefono(), persona.getUrlFoto()));
+            try {
+                persona.setId(insert("""
+                        INSERT INTO personas
+                        (nombre, documento_identidad, codigo_tarjeta_rfid, empresa_id, tipo_persona,
+                         estado_acceso_id, motivo_restriccion, telefono, url_foto, descripcion)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """, persona.getNombre(), persona.getDocumentoIdentidad(), persona.getCodigoTarjetaRfid(),
+                        empresaId, persona.getTipoPersona(), estadoId, persona.getMotivoRestriccion(),
+                        persona.getTelefono(), persona.getUrlFoto(), persona.getDescripcion()));
+            } catch (RuntimeException legacyFallback) {
+                persona.setId(insert("""
+                        INSERT INTO personas
+                        (nombre, documento_identidad, empresa_id, tipo_persona, estado_acceso_id,
+                         motivo_restriccion, telefono, url_foto)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """, persona.getNombre(), persona.getDocumentoIdentidad(), empresaId, persona.getTipoPersona(),
+                        estadoId, persona.getMotivoRestriccion(), persona.getTelefono(), persona.getUrlFoto()));
+            }
         } else {
-            update("""
-                    UPDATE personas SET nombre = ?, documento_identidad = ?, empresa_id = ?, tipo_persona = ?,
-                    estado_acceso_id = ?, motivo_restriccion = ?, telefono = ?, url_foto = ? WHERE id = ?
-                    """, persona.getNombre(), persona.getDocumentoIdentidad(), empresaId, persona.getTipoPersona(),
-                    estadoId, persona.getMotivoRestriccion(), persona.getTelefono(), persona.getUrlFoto(), persona.getId());
+            try {
+                update("""
+                        UPDATE personas SET nombre = ?, documento_identidad = ?, codigo_tarjeta_rfid = ?,
+                        empresa_id = ?, tipo_persona = ?, estado_acceso_id = ?, motivo_restriccion = ?,
+                        telefono = ?, url_foto = ?, descripcion = ? WHERE id = ?
+                        """, persona.getNombre(), persona.getDocumentoIdentidad(), persona.getCodigoTarjetaRfid(),
+                        empresaId, persona.getTipoPersona(), estadoId, persona.getMotivoRestriccion(),
+                        persona.getTelefono(), persona.getUrlFoto(), persona.getDescripcion(), persona.getId());
+            } catch (RuntimeException legacyFallback) {
+                update("""
+                        UPDATE personas SET nombre = ?, documento_identidad = ?, empresa_id = ?, tipo_persona = ?,
+                        estado_acceso_id = ?, motivo_restriccion = ?, telefono = ?, url_foto = ? WHERE id = ?
+                        """, persona.getNombre(), persona.getDocumentoIdentidad(), empresaId, persona.getTipoPersona(),
+                        estadoId, persona.getMotivoRestriccion(), persona.getTelefono(), persona.getUrlFoto(), persona.getId());
+            }
         }
         return persona;
     }
@@ -118,6 +139,10 @@ public class PersonaRepository extends JdbcRepositorySupport {
         if (rfid != null && rfid.isBlank()) {
             rfid = null;
         }
+        String descripcion = cols.contains("descripcion") ? rs.getString("descripcion") : null;
+        if (descripcion != null && descripcion.isBlank()) {
+            descripcion = null;
+        }
         return Persona.builder().id(rs.getInt("id")).nombre(rs.getString("nombre"))
                 .documentoIdentidad(rs.getString("documento_identidad"))
                 .codigoTarjetaRfid(rfid)
@@ -127,6 +152,7 @@ public class PersonaRepository extends JdbcRepositorySupport {
                         .nombreEstado(rs.getString("estado_nombre")).build())
                 .motivoRestriccion(rs.getString("motivo_restriccion")).telefono(rs.getString("telefono"))
                 .urlFoto(rs.getString("url_foto"))
+                .descripcion(descripcion)
                 .createdAt(created == null ? null : created.toLocalDateTime())
                 .updatedAt(updated == null ? null : updated.toLocalDateTime()).build();
     }

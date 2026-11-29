@@ -3,6 +3,7 @@ package com.acme.sica.view;
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.DashboardController;
 import com.acme.sica.dto.DashboardSnapshot;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.security.SessionManager;
 import com.acme.sica.view.components.DesertCardPanel;
 import com.acme.sica.view.components.DesertHeroBanner;
@@ -99,14 +100,24 @@ public final class DashboardPanel extends DesktopPanel {
     private final Timer refreshTimer;
     private boolean closed;
 
+    public DashboardPanel(AppContainer container, Consumer<String> navigate,
+                          Consumer<Boolean> connectionStatus) {
+        this(container, navigate, connectionStatus, null);
+    }
+
     public DashboardPanel(SicaApplicationContext context, Consumer<String> navigate,
                           Consumer<Boolean> connectionStatus) {
-        this(context, navigate, connectionStatus, null);
+        this(context.appContainer(), navigate, connectionStatus, null);
     }
 
     public DashboardPanel(SicaApplicationContext context, Consumer<String> navigate,
                           Consumer<Boolean> connectionStatus, Consumer<Long> pendingApprovalsBadge) {
-        this.controller = new DashboardController(context);
+        this(context.appContainer(), navigate, connectionStatus, pendingApprovalsBadge);
+    }
+
+    public DashboardPanel(AppContainer container, Consumer<String> navigate,
+                          Consumer<Boolean> connectionStatus, Consumer<Long> pendingApprovalsBadge) {
+        this.controller = new DashboardController(container);
         this.navigate = navigate;
         this.connectionStatus = connectionStatus;
         this.pendingApprovalsBadge = pendingApprovalsBadge;

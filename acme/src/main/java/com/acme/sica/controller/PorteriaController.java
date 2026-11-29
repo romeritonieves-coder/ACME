@@ -1,39 +1,62 @@
 package com.acme.sica.controller;
 
 import com.acme.sica.config.SicaApplicationContext;
+import com.acme.sica.domain.port.in.AuthUseCase;
+import com.acme.sica.domain.port.in.PersonaUseCase;
+import com.acme.sica.domain.port.in.VisitaUseCase;
 import com.acme.sica.dto.AccesoRequestDto;
 import com.acme.sica.dto.AccesoResponseDto;
 import com.acme.sica.dto.PersonaDto;
 import com.acme.sica.dto.TipoFlujoAcceso;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.model.Usuario;
+import com.acme.sica.pattern.observer.AccesoObserver;
+import com.acme.sica.security.SessionManager;
 
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Controlador de Portería desacoplado: consume exclusivamente {@link VisitaUseCase},
+ * {@link PersonaUseCase} y {@link AuthUseCase}.
+ */
 public final class PorteriaController {
-    private final SicaApplicationContext context;
+    private final VisitaUseCase visitaUseCase;
+    private final PersonaUseCase personaUseCase;
+    private final AuthUseCase authUseCase;
+
+    public PorteriaController(AppContainer container) {
+        this(container.visitaUseCase(), container.personaUseCase(), container.authUseCase());
+    }
+
+    public PorteriaController(VisitaUseCase visitaUseCase,
+                              PersonaUseCase personaUseCase,
+                              AuthUseCase authUseCase) {
+        this.visitaUseCase = visitaUseCase;
+        this.personaUseCase = personaUseCase;
+        this.authUseCase = authUseCase;
+    }
 
     public PorteriaController(SicaApplicationContext context) {
-        this.context = context;
+        this(context.appContainer());
     }
 
     public Optional<PersonaDto> buscarPersona(String documento) {
-        return context.personaService().buscarPorDocumento(documento);
+        return personaUseCase.buscarPorDocumento(documento);
     }
 
     public Optional<PersonaDto> resolverTarjetaRfid(String codigoTarjeta) {
         if (codigoTarjeta == null || codigoTarjeta.isBlank()) {
             return Optional.empty();
         }
-        Optional<PersonaDto> direct = context.personaService().buscarPorTarjetaRfidODocumento(codigoTarjeta.trim());
+        Optional<PersonaDto> direct = personaUseCase.buscarPorTarjetaRfidODocumento(codigoTarjeta.trim());
         if (direct.isPresent()) {
             return direct;
         }
-        // Si es el carnet RFID de un usuario corporativo, buscar coincidencia por nombre en personas
-        List<Usuario> usersWithCards = context.authService().listarUsuariosConTarjetaRfid();
+        List<Usuario> usersWithCards = authUseCase.listarUsuariosConTarjetaRfid();
         for (Usuario u : usersWithCards) {
             if (u.getCodigoTarjetaRfid() != null && u.getCodigoTarjetaRfid().equalsIgnoreCase(codigoTarjeta.trim())) {
-                List<PersonaDto> matches = context.personaService().buscarPersonas(u.getNombre());
+                List<PersonaDto> matches = personaUseCase.buscarPersonas(u.getNombre());
                 if (!matches.isEmpty()) {
                     return Optional.of(matches.get(0));
                 }
@@ -43,23 +66,27 @@ public final class PorteriaController {
     }
 
     public List<PersonaDto> listarPersonasConCarnetRfid() {
-        List<PersonaDto> withRfid = context.personaService().listarConTarjetaRfid();
+        List<PersonaDto> withRfid = personaUseCase.listarConTarjetaRfid();
         if (!withRfid.isEmpty()) {
             return withRfid;
         }
-        return context.personaService().buscarPersonas("");
+        return personaUseCase.buscarPersonas("");
     }
 
-    public AccesoResponseDto procesar(String documento, TipoFlujoAcceso tipo, Integer empresaId, Integer anfitrionId,
-                                      String motivo) {
+    public AccesoResponseDto procesar(String documento, TipoFlujoAcceso tipo, Integer empresaId,
+                                      Integer anfitrionId, String motivo) {
         Usuario user = currentUser();
-        return context.accesoService().procesarFlujoAcceso(AccesoRequestDto.builder()
-                .tipoFlujo(tipo).documentoIdentidad(documento).empresaDestinoId(empresaId)
-                .anfitrionId(anfitrionId).motivoVisita(motivo).build(), user);
+        return visitaUseCase.procesarFlujoAcceso(AccesoRequestDto.builder()
+                .tipoFlujo(tipo)
+                .documentoIdentidad(documento)
+                .empresaDestinoId(empresaId)
+                .anfitrionId(anfitrionId)
+                .motivoVisita(motivo)
+                .build(), user);
     }
 
     public AccesoResponseDto registrarSalida(String documento) {
-        return context.accesoService().registrarSalidaPorDocumento(documento, null, currentUser());
+        return visitaUseCase.registrarSalidaPorDocumento(documento, null, currentUser());
     }
 
     public AccesoResponseDto regularizarSalida(String documento) {
@@ -67,8 +94,16 @@ public final class PorteriaController {
                 "Regularización automática de salida olvidada");
     }
 
+    public void suscribir(AccesoObserver observer) {
+        visitaUseCase.suscribirEventos(observer);
+    }
+
+    public void cancelarSuscripcion(AccesoObserver observer) {
+        visitaUseCase.cancelarSuscripcionEventos(observer);
+    }
+
     private Usuario currentUser() {
-        Usuario user = com.acme.sica.security.SessionManager.getInstance().getCurrentUser();
+        Usuario user = SessionManager.getInstance().getCurrentUser();
         if (user == null) {
             throw new SecurityException("No hay una sesión activa.");
         }

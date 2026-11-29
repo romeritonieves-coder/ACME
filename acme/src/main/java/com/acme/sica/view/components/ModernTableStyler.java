@@ -3,10 +3,12 @@ package com.acme.sica.view.components;
 import com.acme.sica.view.DesktopTheme;
 
 import javax.swing.BorderFactory;
+import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JViewport;
+import javax.swing.SwingConstants;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.JTableHeader;
 import javax.swing.table.TableColumnModel;
@@ -126,6 +128,41 @@ public final class ModernTableStyler {
                 }
             }
         }
+    }
+
+    /**
+     * Renderizador centrado para columnas de miniatura circular (Icon) preservando row-hover translúcido.
+     */
+    public static DefaultTableCellRenderer avatarColumnRenderer() {
+        return new DefaultTableCellRenderer() {
+            private Color rowFill = ROW_EVEN;
+
+            @Override
+            public Component getTableCellRendererComponent(
+                    JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+                super.getTableCellRendererComponent(table, "", isSelected, false, row, column);
+                setOpaque(false);
+                setHorizontalAlignment(SwingConstants.CENTER);
+                setIcon(value instanceof Icon ic ? ic : null);
+                this.rowFill = resolveRowBackground(table, row, isSelected);
+                setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
+                return this;
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                if (rowFill != null) {
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    try {
+                        g2.setColor(rowFill);
+                        g2.fillRect(0, 0, getWidth(), getHeight());
+                    } finally {
+                        g2.dispose();
+                    }
+                }
+                super.paintComponent(g);
+            }
+        };
     }
 
     private static void configureEnclosingScrollPane(JTable table) {

@@ -3,24 +3,29 @@ package com.acme.sica.view;
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.DashboardController;
 import com.acme.sica.controller.PorteriaController;
+import com.acme.sica.domain.exception.ValidationException;
+import com.acme.sica.domain.validation.InputValidator;
 import com.acme.sica.dto.AccesoResponseDto;
 import com.acme.sica.dto.DashboardSnapshot;
 import com.acme.sica.dto.PersonaDto;
 import com.acme.sica.dto.TipoFlujoAcceso;
+import com.acme.sica.infrastructure.adapter.in.swing.SwingValidationHelper;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.pattern.observer.AccesoEvento;
 import com.acme.sica.pattern.observer.AccesoObserver;
 import com.acme.sica.security.SessionManager;
+import com.acme.sica.view.components.CircularAvatarView;
 import com.acme.sica.view.components.CompactKpiStrip;
 import com.acme.sica.view.components.DesertCardPanel;
 import com.acme.sica.view.components.ModernScrollBarUI;
 import com.acme.sica.view.components.ModuleHeaderBand;
 import com.formdev.flatlaf.FlatClientProperties;
 
-import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -34,17 +39,11 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
-import java.awt.Image;
 import java.awt.Insets;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.URL;
-import java.net.URLConnection;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -54,10 +53,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * KPIs operativos en tiempo real, lector simulado RFID/NFC y tarjetas de cristal legibles.
  */
 public final class PorteriaPanel extends DesktopPanel implements AccesoObserver {
-    private static final int MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-    private static final Integer INVALID_ID = Integer.MIN_VALUE;
 
-    private final SicaApplicationContext context;
     private final PorteriaController controller;
     private final DashboardController dashboardController;
     private final CompactKpiStrip kpiStrip = new CompactKpiStrip(
@@ -83,12 +79,15 @@ public final class PorteriaPanel extends DesktopPanel implements AccesoObserver 
     private final AtomicInteger sessionMovements = new AtomicInteger();
     private PersonaDto selectedPerson;
 
-    public PorteriaPanel(SicaApplicationContext context) {
-        this.context = context;
-        this.controller = new PorteriaController(context);
-        this.dashboardController = new DashboardController(context);
+    public PorteriaPanel(AppContainer container) {
+        this.controller = new PorteriaController(container);
+        this.dashboardController = new DashboardController(container);
         buildUi();
-        context.accesoSubject().registrarObservador(this);
+        this.controller.suscribir(this);
+    }
+
+    public PorteriaPanel(SicaApplicationContext context) {
+        this(context.appContainer());
     }
 
     private void buildUi() {
@@ -389,11 +388,14 @@ public final class PorteriaPanel extends DesktopPanel implements AccesoObserver 
             companyId.setText(String.valueOf(person.getEmpresaId()));
         }
         String rfidInfo = person.getCodigoTarjetaRfid() == null ? "" : " · RFID: " + escape(person.getCodigoTarjetaRfid());
+        String descInfo = (person.getDescripcion() == null || person.getDescripcion().isBlank())
+                ? ""
+                : "<br><span style='color:#9CA3AF;font-size:10px;'>" + escape(truncate(person.getDescripcion(), 105)) + "</span>";
         personDetails.setText("<html><b>" + escape(person.getNombre()) + "</b><br>"
                 + escape(person.getTipoPersona()) + " · "
                 + escape(person.getEstadoAccesoNombre()) + rfidInfo + "<br>"
-                + escape(person.getEmpresaNombre()) + "</html>");
-        loadPhoto(person.getUrlFoto());
+                + escape(person.getEmpresaNombre()) + descInfo + "</html>");
+        loadPhoto(person.getUrlFoto(), person.getNombre());
     }
 
     private void addAction(JPanel actions, String label, TipoFlujoAcceso flow, String permission,
@@ -417,13 +419,17 @@ public final class PorteriaPanel extends DesktopPanel implements AccesoObserver 
     }
 
     private void searchPerson() {
-        String identity = document.getText().trim();
-        if (identity.isBlank()) {
-            showStatus("Ingrese el documento que desea buscar.", DesktopTheme.AMBER);
+        Map<String, JComponent> fields = formFieldMap();
+        SwingValidationHelper.clearHighlights(document, companyId, hostId, reason);
+        final String identity;
+        try {
+            identity = InputValidator.validateDocumentoIdentidad(document.getText(), "documento");
+        } catch (ValidationException ex) {
+            SwingValidationHelper.handleValidationException(this, ex, fields, status);
             return;
         }
         showStatus("Buscando persona...", DesktopTheme.MUTED);
-        UiTasks.run(this, "No fue posible buscar a la persona.", () -> controller.buscarPersona(identity),
+        UiTasks.runValidated(this, fields, status, () -> controller.buscarPersona(identity),
                 result -> {
                     if (result.isEmpty()) {
                         selectedPerson = null;
@@ -435,90 +441,98 @@ public final class PorteriaPanel extends DesktopPanel implements AccesoObserver 
                     }
                     applySelectedPerson(result.get());
                     showStatus("Persona lista para la operación.", DesktopTheme.GREEN);
-                }, message -> showStatus(message, DesktopTheme.RED));
+                });
     }
 
-    private void loadPhoto(String address) {
-        photo.setIcon(null);
-        photo.setText("Cargando foto…");
-        new javax.swing.SwingWorker<Image, Void>() {
+    private void loadPhoto(String address, String personName) {
+        BufferedImage local = CircularAvatarView.loadSyncIfLocal(address);
+        if (local != null || address == null || address.isBlank()
+                || (!address.toLowerCase().startsWith("http://") && !address.toLowerCase().startsWith("https://"))) {
+            BufferedImage circular = CircularAvatarView.buildCircularAvatar(local, personName, 148);
+            photo.setText("");
+            photo.setIcon(new ImageIcon(circular));
+            return;
+        }
+        photo.setIcon(new ImageIcon(CircularAvatarView.buildCircularAvatar(null, personName, 148)));
+        photo.setText("");
+        new javax.swing.SwingWorker<BufferedImage, Void>() {
             @Override
-            protected Image doInBackground() throws Exception {
-                if (address == null || address.isBlank()) {
-                    return null;
-                }
-                URL url = new URL(address);
-                if (!"https".equalsIgnoreCase(url.getProtocol()) && !"http".equalsIgnoreCase(url.getProtocol())) {
-                    throw new IOException("La URL de foto debe usar HTTP o HTTPS.");
-                }
-                URLConnection connection = url.openConnection();
-                connection.setConnectTimeout(5000);
-                connection.setReadTimeout(5000);
-                String contentType = connection.getContentType();
-                if (contentType != null && !contentType.toLowerCase().startsWith("image/")) {
-                    throw new IOException("La URL no devolvió una imagen.");
-                }
-                try (InputStream input = connection.getInputStream()) {
-                    byte[] bytes = input.readNBytes(MAX_IMAGE_BYTES + 1);
-                    if (bytes.length > MAX_IMAGE_BYTES) {
-                        throw new IOException("La imagen supera el límite de 8 MB.");
-                    }
-                    BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
-                    if (image == null) {
-                        throw new IOException("No fue posible interpretar la imagen.");
-                    }
-                    return image.getScaledInstance(255, 195, Image.SCALE_SMOOTH);
-                }
+            protected BufferedImage doInBackground() {
+                return CircularAvatarView.loadRemoteImage(address);
             }
 
             @Override
             protected void done() {
                 try {
-                    Image image = get();
-                    if (image == null) {
-                        photo.setText("Sin foto registrada");
-                    } else {
-                        photo.setText("");
-                        photo.setIcon(new ImageIcon(image));
+                    BufferedImage remote = get();
+                    if (remote != null) {
+                        photo.setIcon(new ImageIcon(CircularAvatarView.buildCircularAvatar(remote, personName, 148)));
                     }
-                } catch (Exception failure) {
-                    photo.setText("Foto no disponible");
-                    showStatus(UiTasks.messageOf(failure), DesktopTheme.AMBER);
+                } catch (Exception ignored) {
+                    // Mantiene el avatar circular con iniciales
                 }
             }
         }.execute();
     }
 
+    private static String truncate(String text, int maxLen) {
+        if (text == null || text.length() <= maxLen) {
+            return text == null ? "" : text;
+        }
+        return text.substring(0, maxLen - 1).trim() + "…";
+    }
+
     private void runFlow(TipoFlujoAcceso flow) {
+        Map<String, JComponent> fields = formFieldMap();
+        SwingValidationHelper.clearHighlights(document, companyId, hostId, reason);
         if (selectedPerson == null) {
+            SwingValidationHelper.highlightInvalidField(document);
             showStatus("Busque primero una persona válida o escanee su carnet RFID.", DesktopTheme.AMBER);
+            SwingValidationHelper.showWarningDialog(this,
+                    "Busque primero una persona válida por documento o escanee su carnet RFID.",
+                    "Validación de datos · SICA");
             return;
         }
-        Integer company = parseOptionalInteger(companyId.getText(), "ID de empresa");
-        Integer host = parseOptionalInteger(hostId.getText(), "ID de anfitrión");
-        if (Objects.equals(company, INVALID_ID) || Objects.equals(host, INVALID_ID)) {
+        final Integer company;
+        final Integer host;
+        final String cleanReason;
+        try {
+            company = InputValidator.parseOptionalPositiveId(
+                    companyId.getText(), "empresaDestinoId", "ID de empresa destino");
+            host = InputValidator.parseOptionalPositiveId(
+                    hostId.getText(), "anfitrionId", "ID de funcionario anfitrión");
+            cleanReason = reason.getText().trim();
+            if (cleanReason.length() > 255) {
+                throw new ValidationException("motivo", "El motivo de visita no puede superar 255 caracteres.");
+            }
+        } catch (ValidationException ex) {
+            SwingValidationHelper.handleValidationException(this, ex, fields, status);
             return;
         }
         String identity = selectedPerson.getDocumentoIdentidad();
-        UiTasks.run(this, "No fue posible registrar el flujo de acceso.",
-                () -> controller.procesar(identity, flow, company, host, reason.getText().trim()),
+        UiTasks.runValidated(this, fields, status,
+                () -> controller.procesar(identity, flow, company, host, cleanReason),
                 resp -> {
                     sessionMovements.incrementAndGet();
                     showResponse(resp);
                     refreshMetrics();
                     ToastNotification.show(this, resp.getMensaje(),
                             resp.isExito() ? ToastNotification.Type.SUCCESS : ToastNotification.Type.ERROR);
-                },
-                message -> showStatus(message, DesktopTheme.RED));
+                });
     }
 
     private void runAccess(String label, java.util.function.Function<String, AccesoResponseDto> operation) {
-        String identity = selectedPerson == null ? document.getText().trim() : selectedPerson.getDocumentoIdentidad();
-        if (identity.isBlank()) {
-            showStatus("Busque una persona o ingrese su documento.", DesktopTheme.AMBER);
+        Map<String, JComponent> fields = formFieldMap();
+        SwingValidationHelper.clearHighlights(document, companyId, hostId, reason);
+        String rawIdentity = selectedPerson == null ? document.getText() : selectedPerson.getDocumentoIdentidad();
+        final String identity;
+        try {
+            identity = InputValidator.validateDocumentoIdentidad(rawIdentity, "documento");
+        } catch (ValidationException ex) {
+            SwingValidationHelper.handleValidationException(this, ex, fields, status);
             return;
         }
-        UiTasks.run(this, "No fue posible completar " + label + ".",
+        UiTasks.runValidated(this, fields, status,
                 () -> operation.apply(identity),
                 resp -> {
                     sessionMovements.incrementAndGet();
@@ -526,8 +540,17 @@ public final class PorteriaPanel extends DesktopPanel implements AccesoObserver 
                     refreshMetrics();
                     ToastNotification.show(this, resp.getMensaje(),
                             resp.isExito() ? ToastNotification.Type.SUCCESS : ToastNotification.Type.WARNING);
-                },
-                message -> showStatus(message, DesktopTheme.RED));
+                });
+    }
+
+    private Map<String, JComponent> formFieldMap() {
+        return Map.of(
+                "documento", document,
+                "documentoSalida", document,
+                "empresaDestinoId", companyId,
+                "anfitrionId", hostId,
+                "motivo", reason
+        );
     }
 
     private void showResponse(AccesoResponseDto response) {
@@ -536,18 +559,6 @@ public final class PorteriaPanel extends DesktopPanel implements AccesoObserver 
                 ? "" : "  Código: " + response.getCodigoPase()), color);
         if (response.isExito() && response.isRequiereAprobacion()) {
             eventLog.append("Solicitud #" + response.getVisitaId() + " enviada para aprobación.\n");
-        }
-    }
-
-    private Integer parseOptionalInteger(String value, String field) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        try {
-            return Integer.valueOf(value.trim());
-        } catch (NumberFormatException failure) {
-            showStatus(field + " debe ser numérico.", DesktopTheme.AMBER);
-            return INVALID_ID;
         }
     }
 
@@ -583,6 +594,6 @@ public final class PorteriaPanel extends DesktopPanel implements AccesoObserver 
     @Override
     public void close() {
         closed.set(true);
-        context.accesoSubject().removerObservador(this);
+        controller.cancelarSuscripcion(this);
     }
 }

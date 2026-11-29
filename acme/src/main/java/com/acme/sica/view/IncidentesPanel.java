@@ -2,7 +2,11 @@ package com.acme.sica.view;
 
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.IncidentesController;
+import com.acme.sica.domain.exception.ValidationException;
+import com.acme.sica.domain.validation.InputValidator;
 import com.acme.sica.dto.IncidenteDto;
+import com.acme.sica.infrastructure.adapter.in.swing.SwingValidationHelper;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.security.SessionManager;
 import com.acme.sica.view.components.CompactKpiStrip;
 import com.acme.sica.view.components.DesertCardPanel;
@@ -16,6 +20,7 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -34,15 +39,13 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
+import java.util.Map;
 
 /**
  * Módulo de Incidentes de Seguridad unificado con ModuleHeaderBand, CompactKpiStrip,
  * barra gráfica proporcional por severidad y tabla ejecutiva translúcida.
  */
 public final class IncidentesPanel extends DesktopPanel {
-    private static final Integer INVALID_ID = Integer.MIN_VALUE;
-
     private final IncidentesController controller;
     private final CompactKpiStrip kpiStrip = new CompactKpiStrip(
             new CompactKpiStrip.KpiSpec("Total Incidentes", "Historial registrado", VectorIcons.Kind.INCIDENTS, DesktopTheme.PRIMARY),
@@ -70,7 +73,11 @@ public final class IncidentesPanel extends DesktopPanel {
     private Integer selectedId;
 
     public IncidentesPanel(SicaApplicationContext context) {
-        controller = new IncidentesController(context);
+        this(context.appContainer());
+    }
+
+    public IncidentesPanel(AppContainer container) {
+        controller = new IncidentesController(container);
         buildUi();
         if (SessionManager.getInstance().hasPermission("INCIDENTES_VER")) {
             reload();
@@ -273,49 +280,86 @@ public final class IncidentesPanel extends DesktopPanel {
     }
 
     private void register() {
-        Integer visit = parse(visitId.getText(), "ID visita", false);
-        Integer point = parse(pointId.getText(), "ID punto de acceso", true);
-        if (visit == null || Objects.equals(point, INVALID_ID)) {
+        Map<String, JComponent> fields = formFieldMap();
+        SwingValidationHelper.clearHighlights(visitId, pointId, severity, state, description, actionsTaken);
+        final IncidenteDto dto;
+        try {
+            Integer visit = InputValidator.parseRequiredPositiveId(
+                    visitId.getText(), "visitaId", "ID de visita");
+            Integer point = InputValidator.parseOptionalPositiveId(
+                    pointId.getText(), "puntoAccesoId", "ID de punto de acceso");
+            String validSev = InputValidator.validateSeveridad((String) severity.getSelectedItem(), "severidad");
+            String desc = description.getText().trim();
+            if (desc.isEmpty()) {
+                throw new ValidationException("descripcion", "La descripción del incidente es obligatoria.");
+            }
+            if (desc.length() < 5 || desc.length() > 1000) {
+                throw new ValidationException("descripcion",
+                        "La descripción del incidente debe tener entre 5 y 1000 caracteres.");
+            }
+            String act = actionsTaken.getText().trim();
+            if (act.length() > 1000) {
+                throw new ValidationException("accionesTomadas",
+                        "Las acciones tomadas no pueden exceder 1000 caracteres.");
+            }
+            dto = IncidenteDto.builder()
+                    .visitaId(visit)
+                    .puntoAccesoId(point)
+                    .severidad(validSev)
+                    .descripcion(desc)
+                    .accionesTomadas(act.isEmpty() ? null : act)
+                    .build();
+        } catch (ValidationException ex) {
+            SwingValidationHelper.handleValidationException(this, ex, fields, status);
             return;
         }
-        IncidenteDto dto = IncidenteDto.builder()
-                .visitaId(visit)
-                .puntoAccesoId(point)
-                .severidad((String) severity.getSelectedItem())
-                .descripcion(description.getText().trim())
-                .accionesTomadas(actionsTaken.getText().trim())
-                .build();
-        UiTasks.run(this, "No fue posible registrar el incidente.", () -> controller.registrar(dto), saved -> {
+        UiTasks.runValidated(this, fields, status, () -> controller.registrar(dto), saved -> {
             showStatus("Incidente #" + saved.getId() + " registrado.", DesktopTheme.GREEN);
             ToastNotification.show(this, "Incidente #" + saved.getId() + " registrado", ToastNotification.Type.SUCCESS);
             reload();
-        }, message -> showStatus(message, DesktopTheme.RED));
+        });
     }
 
     private void update() {
+        Map<String, JComponent> fields = formFieldMap();
+        SwingValidationHelper.clearHighlights(visitId, pointId, severity, state, description, actionsTaken);
         if (selectedId == null) {
             showStatus("Seleccione un incidente para actualizar.", DesktopTheme.AMBER);
+            SwingValidationHelper.showWarningDialog(this,
+                    "Seleccione primero un incidente de la tabla para actualizar su estado.",
+                    "Validación de datos · SICA");
             return;
         }
-        UiTasks.run(this, "No fue posible actualizar el incidente.",
-                () -> controller.actualizarEstado(selectedId, (String) state.getSelectedItem(),
-                        actionsTaken.getText().trim()), saved -> {
+        final String validState;
+        final String cleanActions;
+        try {
+            validState = InputValidator.validateEstadoIncidente((String) state.getSelectedItem(), "estado");
+            cleanActions = actionsTaken.getText().trim();
+            if (cleanActions.length() > 1000) {
+                throw new ValidationException("accionesTomadas",
+                        "Las acciones tomadas no pueden exceder 1000 caracteres.");
+            }
+        } catch (ValidationException ex) {
+            SwingValidationHelper.handleValidationException(this, ex, fields, status);
+            return;
+        }
+        UiTasks.runValidated(this, fields, status,
+                () -> controller.actualizarEstado(selectedId, validState, cleanActions), saved -> {
                     showStatus("Estado actualizado para el incidente #" + saved.getId(), DesktopTheme.GREEN);
                     ToastNotification.show(this, "Incidente #" + saved.getId() + " actualizado", ToastNotification.Type.INFO);
                     reload();
-                }, message -> showStatus(message, DesktopTheme.RED));
+                });
     }
 
-    private Integer parse(String value, String field, boolean optional) {
-        if (optional && (value == null || value.isBlank())) {
-            return null;
-        }
-        try {
-            return Integer.valueOf(value.trim());
-        } catch (NumberFormatException failure) {
-            showStatus(field + " debe ser numérico.", DesktopTheme.AMBER);
-            return INVALID_ID;
-        }
+    private Map<String, JComponent> formFieldMap() {
+        return Map.of(
+                "visitaId", visitId,
+                "puntoAccesoId", pointId,
+                "severidad", severity,
+                "estado", state,
+                "descripcion", description,
+                "accionesTomadas", actionsTaken
+        );
     }
 
     private void showStatus(String message, Color color) {

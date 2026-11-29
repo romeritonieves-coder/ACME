@@ -1,7 +1,7 @@
 package com.acme.sica;
 
 import com.acme.sica.config.DatabaseSeedTool;
-import com.acme.sica.config.SicaApplicationContext;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.view.DesktopTheme;
 import com.acme.sica.view.LoginFrame;
 import com.formdev.flatlaf.FlatDarkLaf;
@@ -43,7 +43,7 @@ public final class SicaApplication {
 
         SwingUtilities.invokeLater(() -> {
             try {
-                LoginFrame loginFrame = new LoginFrame(new SicaApplicationContext());
+                LoginFrame loginFrame = new LoginFrame(new AppContainer());
                 if (appIcon != null) {
                     loginFrame.setIconImage(appIcon);
                 }

@@ -1,5 +1,6 @@
 package com.acme.sica.config;
 
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.pattern.factory.VisitaFactory;
 import com.acme.sica.pattern.observer.AccesoSubject;
 import com.acme.sica.pattern.observer.DatabaseNotificacionObserver;
@@ -23,6 +24,7 @@ public final class SicaApplicationContext implements AutoCloseable {
     private final AuditoriaService auditoriaService;
     private final UsuarioService usuarioService;
     private final DashboardService dashboardService;
+    private final AppContainer appContainer;
 
     public SicaApplicationContext() {
         database = DatabaseConnectionManager.getInstance();
@@ -69,6 +71,11 @@ public final class SicaApplicationContext implements AutoCloseable {
         usuarioService = new UsuarioService(usuarios, roles, empresas, operations);
         dashboardService = new DashboardService(new DashboardRepository(), notificaciones, bitacora,
                 database, sessions);
+        appContainer = new AppContainer();
+    }
+
+    public AppContainer appContainer() {
+        return appContainer;
     }
 
     public AuthService authService() {
@@ -113,6 +120,7 @@ public final class SicaApplicationContext implements AutoCloseable {
 
     @Override
     public void close() {
+        appContainer.close();
         accesoSubject.close();
         SessionManager.getInstance().endSession();
         database.close();

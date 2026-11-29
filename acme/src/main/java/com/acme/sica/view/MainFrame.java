@@ -4,6 +4,7 @@ import com.acme.sica.SicaApplication;
 import com.acme.sica.config.SicaApplicationContext;
 import com.acme.sica.controller.MainController;
 import com.acme.sica.controller.MainController.Module;
+import com.acme.sica.infrastructure.config.AppContainer;
 import com.acme.sica.security.SessionManager;
 
 import javax.swing.BorderFactory;
@@ -49,7 +50,7 @@ import java.util.Map;
  * emblema vectorial Coyote & Correcaminos, transición suave fade-in (~180ms) y pulso en vivo.
  */
 public final class MainFrame extends JFrame {
-    private final SicaApplicationContext context;
+    private final AppContainer container;
     private final CardLayout cardLayout = new CardLayout();
     private final FadeTransitionPanel cards = new FadeTransitionPanel(cardLayout);
     private final Map<String, JPanel> panels = new LinkedHashMap<>();
@@ -63,8 +64,12 @@ public final class MainFrame extends JFrame {
     private boolean loggingOut;
 
     public MainFrame(SicaApplicationContext context) {
+        this(context.appContainer());
+    }
+
+    public MainFrame(AppContainer container) {
         super("SICA | ACME · Control Integrado de Acceso");
-        this.context = context;
+        this.container = container;
         Image windowIcon = SicaApplication.loadOfficialAppIcon();
         if (windowIcon != null) {
             setIconImage(windowIcon);
@@ -87,9 +92,9 @@ public final class MainFrame extends JFrame {
                 stopPanels();
                 rootBackground().close();
                 if (loggingOut) {
-                    new LoginFrame(context).setVisible(true);
+                    new LoginFrame(container).setVisible(true);
                 } else {
-                    context.close();
+                    container.close();
                 }
             }
         });
@@ -112,15 +117,15 @@ public final class MainFrame extends JFrame {
 
     private void buildPanels() {
         addPanel("inicio", new DashboardPanel(
-                context, this::showModule, this::updateConnectionStatus, this::updateApprovalsBadge));
-        addPanel("portería", new PorteriaPanel(context));
-        addPanel("aprobaciones", new AprobacionesPanel(context));
-        addPanel("usuarios", new UsuariosPanel(context));
-        addPanel("personas", new PersonasPanel(context));
-        addPanel("empresas", new EmpresasPanel(context));
-        addPanel("incidentes", new IncidentesPanel(context));
-        addPanel("evacuación", new EvacuacionPanel(context));
-        addPanel("auditoría", new AuditoriaPanel(context));
+                container, this::showModule, this::updateConnectionStatus, this::updateApprovalsBadge));
+        addPanel("portería", new PorteriaPanel(container));
+        addPanel("aprobaciones", new AprobacionesPanel(container));
+        addPanel("usuarios", new UsuariosPanel(container));
+        addPanel("personas", new PersonasPanel(container));
+        addPanel("empresas", new EmpresasPanel(container));
+        addPanel("incidentes", new IncidentesPanel(container));
+        addPanel("evacuación", new EvacuacionPanel(container));
+        addPanel("auditoría", new AuditoriaPanel(container));
     }
 
     private void addPanel(String id, JPanel panel) {
